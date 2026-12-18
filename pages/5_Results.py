@@ -5,10 +5,13 @@ import streamlit as st
 from model import load_results
 
 st.title("Results")
+st.caption("Head-to-heads only: two consecutive pieces, two boats, exactly one athlete swapped. "
+           "Pieces with three or four boats never make a head-to-head, so they don't appear here — "
+           "the Learning page fits those directly.")
 
 everything = load_results()
 if everything.empty:
-    st.info("No results yet. Record pieces on the Enter Piece page.")
+    st.info("No head-to-heads yet. Record pieces on the Enter Piece page.")
     st.stop()
 
 # stroke swaps change the rhythm of both boats, so they're kept out of the ratings

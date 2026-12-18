@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 from model import BOATS, fit_learning, load_results, short_name, to_seconds
-from storage import load_json, load_squad, require_password, save_json
+from storage import load_json, load_pieces, load_squad, require_password, save_json
 
 require_password()
 
@@ -24,10 +24,12 @@ split = dict(zip(squad["name"], squad["best_2k"].apply(to_seconds) / 4))
 # ---- What we know so far -----------------------------------------------------
 # ability = how quick someone is on the water, in s/500 for one rower (bigger = faster).
 # Before any results it's just the erg; the learning model adds each athlete's boat-moving score.
+recorded = load_pieces()
+learned = fit_learning(recorded, squad) if not recorded.empty else None
+# head-to-heads are still read from consecutive single-swap pieces, for "have these two raced?"
 results = load_results()
 if not results.empty:
     results = results[results["source"] == "pieces"] if "source" in results else results
-learned = fit_learning(results, squad) if not results.empty else None
 erg_weight = learned["erg_weight"] if learned else 1.0
 boat_moving = dict(zip(learned["scores"]["athlete"], learned["scores"]["boat_moving"])) if learned else {}
 unsure = dict(zip(learned["scores"]["athlete"], learned["scores"]["plus_minus"])) if learned else {}
@@ -207,7 +209,7 @@ if not sessions:
     st.info("Every useful swap between these athletes has been raced. Pick different athletes or strokes.")
     st.stop()
 
-basis = (f"Using what's been learned from {learned['results_used']} results." if learned
+basis = (f"Using what's been learned from {learned['results_used']} measured margins." if learned
          else "No results yet, so predictions use ergs only. They'll improve as results come in.")
 st.write(basis)
 

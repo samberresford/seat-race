@@ -15,8 +15,12 @@ import os
 import pandas as pd
 import streamlit as st
 
+# A piece can have 2, 3 or 4 boats. Boat 1 is the reference: "margin" is Boat 2's gap to it,
+# "margin3" and "margin4" are Boat 3's and Boat 4's, all positive when Boat 1 is ahead.
+# Pieces saved before 3- and 4-boat pieces existed leave the extra columns blank.
 PIECE_COLUMNS = ["session", "piece", "boat_class", "piece_length", "boat1", "boat2",
                  "margin", "lane1", "conditions"]
+PIECE_COLUMNS += ["boat3", "boat4", "margin3", "margin4"]
 SQUAD_COLUMNS = ["name", "side", "best_2k", "coach_rank"]
 
 
@@ -153,7 +157,7 @@ def load_pieces():
     for column in PIECE_COLUMNS:
         if column not in table:
             table[column] = None
-    for column in ["piece", "piece_length", "margin"]:
+    for column in ["piece", "piece_length", "margin", "margin3", "margin4"]:
         table[column] = pd.to_numeric(table[column], errors="coerce")
     return table.dropna(subset=["session"])
 

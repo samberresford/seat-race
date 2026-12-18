@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 from model import BOATS, fit_learning, load_results, to_seconds
-from storage import load_squad, require_password, save_json
+from storage import load_pieces, load_squad, require_password, save_json
 
 require_password()
 
@@ -18,10 +18,12 @@ if squad.empty:
 split = dict(zip(squad["name"], squad["best_2k"].apply(to_seconds) / 4))
 side_of = dict(zip(squad["name"], squad["side"]))
 
+# the learning model reads every piece; the direct-race check below still needs head-to-heads
+recorded = load_pieces()
+learned = fit_learning(recorded, squad) if not recorded.empty else None
 results = load_results()
 if not results.empty and "source" in results:
     results = results[results["source"] == "pieces"]
-learned = fit_learning(results, squad) if not results.empty else None
 
 # ---- Everyone's estimated speed on the water, with how sure we are ------------
 erg_weight = learned["erg_weight"] if learned else 1.0
@@ -32,7 +34,7 @@ table = pd.DataFrame({"athlete": list(split)})
 table["side"] = table["athlete"].map(side_of)
 table["boat_moving"] = table["athlete"].map(known["boat_moving"]).fillna(0.0)
 table["se"] = table["athlete"].map(known["plus_minus"] / 1.96).fillna(UNRACED_SE)
-table["races"] = table["athlete"].map(known["races"]).fillna(0).astype(int)
+table["pieces"] = table["athlete"].map(known["races"]).fillna(0).astype(int)   # pieces rowed
 table["on_water"] = -erg_weight * table["athlete"].map(split) + table["boat_moving"]
 
 def chance_better(a, b):
@@ -66,8 +68,8 @@ clear = c3.slider("Clear direct margin (s/500)", 0.1, 1.0, 0.3, 0.1)
 per_side = BOATS[select_for] // 2
 
 if learned:
-    st.write(f"Based on {learned['results_used']} seat race results. Ergs explain about "
-             f"{learned['erg_share']:.0%} of the differences on the water so far.")
+    st.write(f"Based on {learned['results_used']} measured margins from {learned['pieces_used']} pieces. "
+             f"Ergs explain about {learned['erg_share']:.0%} of the differences on the water so far.")
 else:
     st.info("No seat racing results yet, so this is the erg order only. Every seat is undecided.")
 
@@ -76,8 +78,8 @@ for side, label in [("S", "Stroke side"), ("B", "Bow side")]:
     st.subheader(label)
     group = table[table["side"] == side].sort_values("on_water", ascending=False).reset_index(drop=True)
     group["position"] = np.where(group.index < per_side, "In", "Out")
-    st.dataframe(group[["athlete", "position", "boat_moving", "races"]].round(2).rename(
-        columns={"boat_moving": "boat-moving (s/500)"}), hide_index=True)
+    st.dataframe(group[["athlete", "position", "boat_moving", "pieces"]].round(2).rename(
+        columns={"boat_moving": "boat-moving (s/500)", "pieces": "pieces rowed"}), hide_index=True)
 
     if len(group) <= per_side:
         st.write(f"Only {len(group)} athletes for {per_side} seats: everyone is in.")
@@ -110,10 +112,12 @@ if learned:
     odd = learned["checked"][learned["checked"]["surprise"] > 2.5]
     if not odd.empty:
         st.subheader("Results that don't fit")
-        st.write("These results disagree strongly with everything else. Check the timing, "
+        st.write("These margins disagree strongly with everything else. Check the timing, "
                  "or re-race: one bad piece shouldn't decide a seat.")
-        st.dataframe(odd[["date", "pieces", "athlete_a", "athlete_b", "actual_per_500",
-                          "expected_per_500"]].round(2), hide_index=True)
+        st.dataframe(odd[["session", "piece", "boat", "crew_other", "actual_per_500",
+                          "expected_per_500"]].round(2).rename(
+                              columns={"boat": "boat against Boat 1", "crew_other": "that crew"}),
+                     hide_index=True)
 
 # ---- Pieces still needed -------------------------------------------------------
 st.subheader("Pieces still needed")

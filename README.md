@@ -16,17 +16,22 @@ Crew selection usually leans on erg scores plus a coach's eye for technique. Erg
 |---|---|
 | **Squad** | Athletes, sides and best 2ks, plus the current order on the water |
 | **Plan** | Picks who races, keeps the strokes fixed, builds even crews and chooses the swaps a coach would want (close calls, unanswered questions, seats on the line), with randomness so athletes can't predict them |
-| **Enter Piece** | On the launch: record each piece's margin or both boats' times, straight from the saved plan |
+| **Enter Piece** | On the launch: record each piece's margin or every boat's time, straight from the saved plan. Two, three or four boats |
 | **Selection** | Who's in, how sure the evidence is, which results look wrong, and which pieces would settle the remaining seats (these feed back into the next plan) |
-| **Results** | Every head-to-head, plus a direct-race check for any two athletes |
+| **Results** | Every head-to-head (two boats, one athlete swapped), plus a direct-race check for any two athletes |
 | **Learning** | What the model has learned: how much ergs explain, each athlete's boat-moving score, and each stroke's effect |
 
 ## How it works
 
-- **Spotting swaps:** the app compares consecutive pieces and only counts a result when exactly one athlete has swapped, boats have kept their lanes, and the strokes haven't changed (or the two strokes have swapped boats, which measures stroking).
-- **The seat race maths:** a swap changes both boats, so the athlete difference is half the change in margin.
-- **The learning model:** each result is one equation, *on-water difference = erg weight × erg difference + boat-moving score A − boat-moving score B*. It's solved by regularised least squares (Bayesian ridge regression): every athlete starts at "as their erg predicts" and only moves away as results back it up, with a 95% range on every score. The noise level is measured from the data once there are enough results.
-- **Testing it:** `simulate_season.py` makes a pretend season with hidden boat-moving scores. The model recovers them with a correlation of about 0.95 from 30 results.
+- **The learning model:** every boat in every piece is one equation. For each boat racing against Boat 1,
+
+  *margin per 500 m = (Boat 1's total ability − that boat's total ability) ÷ crew size + that boat's offset for the session*,
+
+  where *ability = erg weight × erg speed + boat-moving score*, and the stroke of each boat adds their stroke effect on top. Dividing by the crew size is what puts 8s, 4s and 2s on one scale: a boat travels at the **mean** ability of its crew, so a seat in an eight counts for an eighth and a seat in a four for a quarter.
+- **The offsets:** each boat gets a free number per session, which soaks up its lane, its cox's weight, its rigging — anything that stays the same for that boat all session. Nothing has to be assumed about them: the model works them out alongside everything else, and a mid-session lane change simply starts a fresh one. That's the job the old version of this model did by subtracting one piece from the next, and it's what lets the new one use pieces where half a crew rotated, where two athletes swapped, or where three or four boats raced at once — all of which the old one threw away.
+- **Solving it:** regularised least squares (Bayesian ridge regression). Every athlete starts at "as quick as their erg predicts" and only moves away as the pieces back it up, with a 95% range on every score. The noise level — how much a single timed margin wobbles — is measured from the leftovers once there are enough pieces. With three or four boats, every margin is measured against Boat 1 and so shares Boat 1's own timing wobble; each piece's margins are whitened before the fit, which is what keeps the error bars honest.
+- **Spotting swaps:** the Results page still reads head-to-heads the old way — consecutive two-boat pieces where exactly one athlete swapped, lanes unchanged — because "have these two actually raced each other?" is a separate question from "how quick is everyone?". A swap changes both boats, so the athlete difference is half the change in margin.
+- **Testing it:** `simulate_season.py` makes a pretend season with hidden boat-moving scores: six sessions of one-at-a-time swaps, plus one session of four 4s rotating half of each crew every piece with a lane bias on every boat. The model recovers the hidden scores with a correlation of about 0.95, and recovers the lane biases it was never told about. `tests/test_model.py` checks the rest: that 4s and 8s land on the same scale, that a lane bias moves nobody's score, that an athlete who never changes boat comes out at 0 with a wide range rather than a confident wrong number, and that the noise it measures is the noise that was put in.
 - **Selection:** a seat is only called when the two athletes have raced directly, the margin is clear, and the overall evidence agrees.
 
 ## Run it yourself
@@ -34,6 +39,7 @@ Crew selection usually leans on erg scores plus a coach's eye for technique. Erg
 ```
 pip install -r requirements.txt
 python simulate_season.py      # optional: a pretend season for the Learning page
+python tests/test_model.py     # optional: checks the maths (or: pytest tests)
 streamlit run app.py
 ```
 
@@ -44,6 +50,7 @@ Without any setup it runs on `sample_squad.csv`, a made-up squad, and saves to l
 - Turning a coaching problem into rules a program can follow, and deciding where the program should refuse to decide.
 - Python, pandas, NumPy and Streamlit, starting from close to zero.
 - Building a model that is honest about uncertainty, and testing it on simulated data where the right answers are known.
+- Why fitting every piece at once beats fitting the differences between pieces: overlapping differences aren't independent measurements, and treating them as if they were makes the error bars look better than they are.
 - Building for real users: captains, a phone on a launch, and data that has to stay private.
 
 Built with Python, pandas, NumPy, Streamlit and Google Sheets. I used Claude (AI) as a tutor and pair-programmer while learning; the design decisions are mine.
