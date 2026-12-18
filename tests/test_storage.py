@@ -1,0 +1,258 @@
+"""
+Tests for reading and writing the pieces table in storage.py, with an eye on the sheets that
+were written before 3- and 4-boat pieces existed.
+
+Run them either way:
+    python tests/test_storage.py
+    pytest tests
+
+Nothing here talks to Google. A stand-in tab holds the rows in memory and copies the one piece
+of Sheets behaviour that matters here: a write that runs off the edge of the grid is refused.
+Nothing here touches real athlete data either - the made-up rows use "Athlete NN" names.
+"""
+import os
+import sys
+
+import pandas as pd
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, ROOT)
+os.chdir(ROOT)
+
+import storage                                                            # noqa: E402
+from storage import PIECE_COLUMNS                                         # noqa: E402
+
+SAID = []
+
+
+def say(text):
+    """A line about what the test actually found, printed when these are run as a script."""
+    SAID.append(text)
+
+
+# ---- The nine columns a 'pieces' tab had before 3- and 4-boat pieces -----------------------
+OLD_COLUMNS = ["session", "piece", "boat_class", "piece_length", "boat1", "boat2",
+               "margin", "lane1", "conditions"]
+
+OLD_ROWS = [
+    ["Sim 1", "1", "4- / 4+", "1000", "Athlete 01|Athlete 02|Athlete 03|Athlete 04",
+     "Athlete 05|Athlete 06|Athlete 07|Athlete 08", "2.4", "stroke", "flat"],
+    ["Sim 1", "2", "4- / 4+", "1000", "Athlete 05|Athlete 02|Athlete 03|Athlete 04",
+     "Athlete 01|Athlete 06|Athlete 07|Athlete 08", "-1.1", "stroke", "flat"],
+]
+
+
+class FakeTab:
+    """One tab of the sheet, as much of it as storage.py uses.
+
+    `columns` is how wide the grid is, which is not the same as how many columns have
+    anything in them: a tab created with nine columns stays nine wide until something
+    resizes it, and Sheets refuses a write that runs past that edge.
+    """
+
+    def __init__(self, header, rows, columns=None, depth=1000):
+        self.header = list(header)
+        self.rows = [list(row) for row in rows]
+        self.row_count = depth
+        self.col_count = columns if columns is not None else len(self.header)
+        self.resizes = []
+        self.clears = 0
+
+    def get_all_records(self, numericise_ignore=None):
+        return [dict(zip(self.header, row)) for row in self.rows]
+
+    def resize(self, rows=None, cols=None):
+        self.resizes.append((rows, cols))
+        self.row_count, self.col_count = rows, cols
+
+    def clear(self):
+        self.clears += 1
+        self.header, self.rows = [], []
+
+    def update(self, values, value_input_option=None):
+        widest = max(len(row) for row in values)
+        if len(values) > self.row_count or widest > self.col_count:
+            raise AssertionError(
+                f"write of {len(values)}x{widest} runs off the edge of a "
+                f"{self.row_count}x{self.col_count} grid - Sheets would refuse this")
+        self.header, self.rows = list(values[0]), [list(row) for row in values[1:]]
+
+    def as_table(self):
+        """What a later read would see."""
+        return pd.DataFrame(self.rows, columns=self.header)
+
+
+def with_sheet(tab):
+    """Point storage.py at a stand-in sheet holding this one tab, and hand back a way to undo
+    it. The read is cached for 15 seconds in the real app, so the cache is emptied too."""
+    before = (storage.demo, storage._sheet, storage._tab, storage.current_squad)
+    storage.demo = lambda: False
+    storage._sheet = lambda: "a stand-in for the sheet"
+    storage._tab = lambda base, columns, local_file, squad: tab
+    storage.current_squad = lambda: None
+    storage._read_tab.clear()
+
+    def undo():
+        storage.demo, storage._sheet, storage._tab, storage.current_squad = before
+        storage._read_tab.clear()
+    return undo
+
+
+# ---- The tests ----------------------------------------------------------------------------
+def test_loads_a_tab_without_the_new_columns():
+    """A sheet written before 3- and 4-boat pieces has nine columns. Loading it should give
+    back all thirteen, with the four new ones empty, and not lose or mangle a single row."""
+    tab = FakeTab(OLD_COLUMNS, OLD_ROWS)
+    undo = with_sheet(tab)
+    try:
+        pieces = storage.load_pieces()
+    finally:
+        undo()
+
+    assert list(pieces.columns) == PIECE_COLUMNS, f"got columns {list(pieces.columns)}"
+    assert len(pieces) == len(OLD_ROWS), f"{len(pieces)} rows back from {len(OLD_ROWS)}"
+    for column in ["boat3", "boat4", "margin3", "margin4"]:
+        assert pieces[column].isna().all(), f"{column} should be empty, got {list(pieces[column])}"
+    # the old columns still carry what they carried, with the numbers read as numbers
+    assert list(pieces["margin"]) == [2.4, -1.1], list(pieces["margin"])
+    assert list(pieces["piece"]) == [1, 2], list(pieces["piece"])
+    assert pieces["boat1"].iloc[0].startswith("Athlete 01|"), pieces["boat1"].iloc[0]
+    say(f"{len(OLD_ROWS)} nine-column rows loaded as {len(pieces.columns)} columns, "
+        f"the four new ones empty, margins read as numbers")
+
+
+def test_the_first_save_widens_the_tab_instead_of_failing():
+    """The first save of a thirteen-column table into a nine-column tab. Sheets refuses a write
+    that runs off the grid, so the tab has to be widened first - otherwise nothing is saved and
+    the rows that were there are lost behind a cleared tab."""
+    tab = FakeTab(OLD_COLUMNS, OLD_ROWS, columns=len(OLD_COLUMNS))
+    undo = with_sheet(tab)
+    try:
+        pieces = storage.load_pieces()
+        storage.save_pieces(pieces)                 # would raise if the grid were not grown
+    finally:
+        undo()
+
+    assert tab.resizes, "the tab was never widened"
+    assert tab.col_count >= len(PIECE_COLUMNS), f"still only {tab.col_count} columns wide"
+    written = tab.as_table()
+    assert list(written.columns) == PIECE_COLUMNS, list(written.columns)
+    assert len(written) == len(OLD_ROWS), f"{len(written)} rows written from {len(OLD_ROWS)}"
+    assert list(written["session"]) == ["Sim 1", "Sim 1"], list(written["session"])
+    assert list(written["margin3"]) == ["", ""], list(written["margin3"])
+    say(f"nine-column tab widened to {tab.col_count} on the first save, "
+        f"all {len(written)} rows still there")
+
+
+def test_an_old_tab_takes_a_four_boat_piece_without_losing_the_old_ones():
+    """The whole round trip: load an old nine-column tab, add a four-boat piece, save, read
+    back. The old pieces must survive, and the new one must keep all three margins."""
+    tab = FakeTab(OLD_COLUMNS, OLD_ROWS, columns=len(OLD_COLUMNS))
+    undo = with_sheet(tab)
+    try:
+        pieces = storage.load_pieces()
+        fresh = pd.DataFrame([{
+            "session": "Sim 7", "piece": 1, "boat_class": "4- / 4+", "piece_length": 1000,
+            "boat1": "Athlete 01|Athlete 02|Athlete 03|Athlete 04",
+            "boat2": "Athlete 05|Athlete 06|Athlete 07|Athlete 08",
+            "boat3": "Athlete 09|Athlete 10|Athlete 11|Athlete 12",
+            "boat4": "Athlete 13|Athlete 14|Athlete 15|Athlete 16",
+            "margin": 1.0, "margin3": 2.0, "margin4": 3.0,
+            "lane1": "stroke", "conditions": "flat"}])
+        storage.save_pieces(pd.concat([pieces, fresh], ignore_index=True))
+        again = storage.load_pieces()
+    finally:
+        undo()
+
+    assert len(again) == len(OLD_ROWS) + 1, f"{len(again)} rows, expected {len(OLD_ROWS) + 1}"
+    assert list(again["session"]) == ["Sim 1", "Sim 1", "Sim 7"], list(again["session"])
+    added = again[again["session"] == "Sim 7"].iloc[0]
+    assert (added["margin"], added["margin3"], added["margin4"]) == (1.0, 2.0, 3.0)
+    assert added["boat4"].endswith("Athlete 16"), added["boat4"]
+    old = again[again["session"] == "Sim 1"]
+    assert old["boat3"].isna().all(), "the old pieces grew a Boat 3 from somewhere"
+    say(f"four-boat piece saved into an old tab: {len(again)} rows back, all three margins "
+        f"kept, the old pieces still have no Boat 3")
+
+
+def test_a_hand_sorted_tab_is_put_back_in_order():
+    """Someone reordering the columns in the sheet by hand must not shuffle the data. Loading
+    puts them back in the documented order, keyed by name, so nothing ends up in the wrong
+    column when it is saved again."""
+    shuffled = ["margin", "boat2", "session", "piece_length", "boat1",
+                "piece", "conditions", "lane1", "boat_class"]
+    rows = [[row[OLD_COLUMNS.index(name)] for name in shuffled] for row in OLD_ROWS]
+    tab = FakeTab(shuffled, rows, columns=len(shuffled))
+    undo = with_sheet(tab)
+    try:
+        pieces = storage.load_pieces()
+    finally:
+        undo()
+
+    assert list(pieces.columns) == PIECE_COLUMNS, list(pieces.columns)
+    assert list(pieces["margin"]) == [2.4, -1.1], list(pieces["margin"])
+    assert pieces["boat_class"].iloc[0] == "4- / 4+", pieces["boat_class"].iloc[0]
+    assert pieces["boat1"].iloc[0].startswith("Athlete 01|"), pieces["boat1"].iloc[0]
+    say("columns shuffled in the sheet came back in the documented order, data still "
+        "with its own column")
+
+
+def test_an_empty_tab_still_has_every_column():
+    """A squad that has never recorded a piece gets an empty tab. The pages read the column
+    names off this table, so all thirteen have to be there."""
+    tab = FakeTab(PIECE_COLUMNS, [])
+    undo = with_sheet(tab)
+    try:
+        pieces = storage.load_pieces()
+    finally:
+        undo()
+
+    assert list(pieces.columns) == PIECE_COLUMNS, list(pieces.columns)
+    assert pieces.empty, f"{len(pieces)} rows out of an empty tab"
+    say("an empty tab still reads back as all thirteen columns")
+
+
+def test_an_old_csv_loads_too():
+    """Clubs on local files have the same old-format problem, so check that path as well."""
+    scratch = os.path.join(HERE, "fixtures", "old_format_pieces.csv")
+    pd.DataFrame(OLD_ROWS, columns=OLD_COLUMNS).to_csv(scratch, index=False)
+    before = (storage.demo, storage._sheet)
+    storage.demo = lambda: False
+    storage._sheet = lambda: None                       # the local-files path
+    here = os.getcwd()
+    try:
+        os.chdir(os.path.dirname(scratch))
+        os.replace("old_format_pieces.csv", "pieces.csv")   # load_pieces reads it by name
+        pieces = storage.load_pieces()
+    finally:
+        os.remove(os.path.join(os.path.dirname(scratch), "pieces.csv"))
+        os.chdir(here)
+        storage.demo, storage._sheet = before
+
+    assert list(pieces.columns) == PIECE_COLUMNS, list(pieces.columns)
+    assert len(pieces) == len(OLD_ROWS)
+    assert pieces["margin4"].isna().all()
+    say("an old nine-column pieces.csv loads as thirteen columns too")
+
+
+# ---- Running them --------------------------------------------------------------------------
+def main():
+    tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
+    failures = 0
+    for test in tests:
+        SAID.clear()
+        try:
+            test()
+            print(f"PASS  {test.__name__}")
+        except AssertionError as problem:
+            failures += 1
+            print(f"FAIL  {test.__name__}\n      {problem}")
+        for line in SAID:
+            print(f"      {line}")
+    print(f"\n{len(tests) - failures} of {len(tests)} passed")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
