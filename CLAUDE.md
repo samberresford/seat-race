@@ -1,0 +1,42 @@
+# Working on this repo
+
+A Streamlit app that works out how fast each rower is from seat-racing margins.
+`model.py` holds the maths, `storage.py` the CSV/Sheets layer, `pages/` the screens.
+
+## Real athlete data never goes on GitHub
+
+The club's own data lives in files that are gitignored and must stay untracked:
+
+- `squad.csv`, `pieces.csv`, `seat_races.csv` — real names, ergs and margins
+- `gsheets_key.json` — a live Google service-account key. Never read it, move it,
+  print it or commit it.
+- `.streamlit/secrets.toml` — squad passwords
+
+Everything tracked here runs on the fakes instead: `sample_squad.csv` and
+`sim_pieces.csv`, whose athletes are called "Athlete 01"…"Athlete 16". New
+fixtures, tests and examples use generated or "Athlete NN" names too. Never copy
+a real name into a tracked file, a test, a comment or a commit message, and never
+`git add -f` an ignored file. A hook in `.claude/settings.json` blocks a commit
+that stages one of these files, but it is a backstop, not permission to try.
+
+## Run the tests before every commit
+
+```bash
+python tests/test_model.py
+```
+
+Eight checks that the fit recovers scores it was given, agrees with the old
+single-swap model, puts fours and eights on one scale, and estimates its own
+noise. They run under `pytest tests -q` too. Fix a failure before committing —
+a wrong score here sends the wrong person to the bank.
+
+## Explain each change in plain English
+
+Comments and docstrings are aimed at a physics student with basic probability,
+not at a statistician: say what a line is for and why, not just what it does.
+Keep the units explicit everywhere — scores are **seconds per 500 m for one
+rower, positive = faster** — and keep showing a coach the uncertainty next to
+every number. The same register applies to commit messages and to README.md:
+describe what changed and why in a sentence anyone in the boathouse could read.
+
+Python 3 with numpy, pandas and streamlit only. No new dependencies.

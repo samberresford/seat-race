@@ -1,11 +1,14 @@
+# Real athlete data: never commit these (see CLAUDE.md)
 squad.csv
+pieces.csv
 seat_races.csv
-.DS_Store
-__pycache__/
-pieces.csv
-pieces.csv
-saved_plan.json
-must_race.json
 gsheets_key.json
 .streamlit/secrets.toml
-gsheets_key.json
+
+saved_plan.json
+must_race.json
+
+.DS_Store
+__pycache__/
+.pytest_cache/
+.claude/worktrees/
