@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pandas as pd
 import streamlit as st
-from model import BOATS, fit_learning, load_results, to_seconds
+from model import BOATS, TECH_SPREAD, fit_learning, load_results, opposing_pieces, to_seconds
 from storage import load_pieces, load_squad, require_password, save_json
 
 require_password()
@@ -28,7 +28,10 @@ if not results.empty and "source" in results:
 # ---- Everyone's estimated speed on the water, with how sure we are ------------
 erg_weight = learned["erg_weight"] if learned else 1.0
 known = learned["scores"].set_index("athlete") if learned else pd.DataFrame(columns=["boat_moving", "plus_minus", "races"])
-UNRACED_SE = 1.5                       # how unsure we are about someone who hasn't seat raced
+# How unsure we are about someone who hasn't seat raced: the same spread the model assumes
+# before any piece is rowed, so an athlete with no pieces and an athlete whose pieces say
+# nothing about them are treated alike instead of differing by a number typed here.
+UNRACED_SE = TECH_SPREAD
 
 table = pd.DataFrame({"athlete": list(split)})
 table["side"] = table["athlete"].map(side_of)
@@ -58,6 +61,13 @@ def direct_margin(a, b):
         return None, 0
     margins = [m if first == a else -m for first, m in found]
     return float(np.mean(margins)), len(margins)
+
+# pieces where two athletes were in opposite boats: a weaker comparison than a swap, and the only
+# one there is when half a crew rotates or three or four boats race (no head-to-head can form)
+faced = opposing_pieces(recorded)
+
+def times_faced(a, b):
+    return faced.get(frozenset((a, b)), 0)
 
 # ---- Settings ------------------------------------------------------------------
 c1, c2, c3 = st.columns(3)
@@ -92,9 +102,19 @@ for side, label in [("S", "Stroke side"), ("B", "Bow side")]:
         p = chance_better(last_in, first_out)
         margin, n = direct_margin(last_in, first_out)
         st.progress(min(p, 0.999), text=f"{last_in} over {first_out}: {p:.0%} sure")
-        if margin is None:
-            st.warning(f"Not decided: {last_in} and {first_out} have never raced each other directly.")
+        together = times_faced(last_in, first_out)
+        if margin is None and not together:
+            st.warning(f"Not decided: {last_in} and {first_out} have never raced each other.")
             needed.append((last_in, first_out))
+        elif margin is None and p < sure_enough:
+            st.warning(f"Too close: {last_in} and {first_out} have raced in opposite boats over "
+                       f"{together} piece(s) but never swapped, so there's no margin between just "
+                       f"the two of them, and the overall evidence is only {p:.0%} sure. Race again.")
+            needed.append((last_in, first_out))
+        elif margin is None:
+            st.success(f"Decided: {last_in} and {first_out} have raced in opposite boats over "
+                       f"{together} piece(s), never as a straight swap, and the evidence from all "
+                       f"the pieces together is {p:.0%} sure.")
         elif margin < 0:
             st.warning(f"Conflict: {first_out} won their direct race by {-margin:.2f} s/500, "
                        f"but other results put {last_in} ahead. Re-race them.")

@@ -6,7 +6,8 @@ from datetime import date
 import numpy as np
 import pandas as pd
 import streamlit as st
-from model import BOATS, fit_learning, load_results, short_name, to_seconds
+from model import (BOATS, TECH_SPREAD, fit_learning, load_results, opposing_pieces,
+                   short_name, to_seconds)
 from storage import load_json, load_pieces, load_squad, require_password, save_json
 
 require_password()
@@ -34,7 +35,8 @@ erg_weight = learned["erg_weight"] if learned else 1.0
 boat_moving = dict(zip(learned["scores"]["athlete"], learned["scores"]["boat_moving"])) if learned else {}
 unsure = dict(zip(learned["scores"]["athlete"], learned["scores"]["plus_minus"])) if learned else {}
 ability = {n: -erg_weight * split[n] + boat_moving.get(n, 0.0) for n in split}
-uncertainty = {n: unsure.get(n, 3.0) for n in split}
+# anyone with no pieces gets the spread the model itself assumes before any racing
+uncertainty = {n: unsure.get(n, 1.96 * TECH_SPREAD) for n in split}
 stroke_eff = dict(zip(learned["strokes"]["athlete"], learned["strokes"]["stroke_effect"])) if learned else {}
 stroke_unsure = dict(zip(learned["strokes"]["athlete"], learned["strokes"]["plus_minus"])) if learned else {}
 
@@ -52,9 +54,25 @@ if not results.empty:
 # pairs the Selection page asked for: race these first
 must_race = {frozenset(pair) for pair in (load_json("must_race") or [])}
 
+# pieces where two athletes were in opposite boats, whether or not a swap ever lined them up
+faced = opposing_pieces(recorded)
+
 def answered(a, b, clear=0.5):
+    """Has 'which of these two is quicker?' been settled already?
+
+    A straight swap between them settles it if the margin is clear. Failing that, they may still
+    have raced each other in opposite boats - the only way a pair gets compared when half a crew
+    rotates or three boats race. That counts too, but only when the fit's answer is clear of its
+    own error bars: being in opposite boats once proves nothing, and the error bars are what say
+    so. The uncertainties here are 95% ranges, so the range on the gap between two athletes is
+    the two added in quadrature."""
     margins = direct.get(frozenset((a, b)), [])
-    return bool(margins) and abs(np.mean(margins)) >= clear
+    if margins:
+        return abs(np.mean(margins)) >= clear
+    if not faced.get(frozenset((a, b)), 0):
+        return False
+    gap = abs(ability[a] - ability[b])
+    return gap >= clear and gap > float(np.hypot(uncertainty[a], uncertainty[b]))
 
 # ---- Settings ----------------------------------------------------------------
 c1, c2, c3 = st.columns(3)

@@ -44,15 +44,16 @@ def fake_squad(how_many):
     })
 
 
-def shuffled_pieces(squad, scores, crew_size, boats=2, pieces=24, noise=0.0, offset=0.0,
+def shuffled_pieces(squad, scores, crew_size, boats=2, pieces=24, noise=0.0, offsets=None,
                     always_boat1=None, session="Test", seed=0, length=PIECE_LENGTH):
     """A session of pieces with the crews drawn afresh each time.
 
     scores maps a name to the seconds per 500 m they are worth beyond their erg. Boats are timed
     separately and the margins taken from those times, so margins in the same piece share Boat 1's
-    wobble, exactly as on the water. `offset` is a bias in seconds added to every boat but Boat 1,
-    and `always_boat1` keeps one athlete in Boat 1 for the whole session.
+    wobble, exactly as on the water. `offsets` maps a boat number to a bias in seconds that boat
+    carries all session, and `always_boat1` keeps one athlete in Boat 1 for the whole session.
     """
+    offsets = offsets or {}
     rng = np.random.default_rng(seed)
     names = list(squad["name"])
     rows = []
@@ -67,7 +68,8 @@ def shuffled_pieces(squad, scores, crew_size, boats=2, pieces=24, noise=0.0, off
                "piece_length": length, "boat1": "|".join(crews[0])}
         for boat in range(2, boats + 1):
             row[f"boat{boat}" if boat > 2 else "boat2"] = "|".join(crews[boat - 1])
-            row["margin" if boat == 2 else f"margin{boat}"] = times[boat - 1] - times[0] + offset
+            row["margin" if boat == 2 else f"margin{boat}"] = (times[boat - 1] - times[0]
+                                                               + offsets.get(boat, 0.0))
         rows.append(row)
     return pd.DataFrame(rows)
 
@@ -230,6 +232,69 @@ def test_the_noise_estimate_is_about_right():
         found = fit_learning(pieces, squad)["noise"]
         assert abs(found - truth) < 0.2 * truth + 0.05, f"wobble {truth}: measured {found:.3f}"
     say("measured the injected wobble to within a fifth at both 0.3 s and 0.8 s")
+
+
+# ---- 7. Three boats ----------------------------------------------------------------------
+def test_three_boats_in_a_piece():
+    """Three boats give two margins per piece, both measured against Boat 1, so they share Boat 1's
+    timing wobble and are correlated by a half - the 2x2 version of the block the model whitens.
+    Each boat also carries its own lane bias, which the model has to find for itself."""
+    squad = fake_squad(12)                                   # three 4s
+    worth = [2.0, -1.0, 1.5, 0.5, -2.0, 1.0, -0.5, -1.5, 0.0, 1.25, -1.25, 0.0]
+    assert abs(sum(worth)) < 1e-9, "the made-up scores must average zero (see the crew-size test)"
+    scores = dict(zip(squad["name"], worth))
+    bias = {2: 0.8, 3: -1.2}
+    pieces = shuffled_pieces(squad, scores, crew_size=4, boats=3, pieces=30, noise=0.4,
+                             offsets=bias, seed=5)
+    out = fit_learning(pieces, squad)
+    assert out["results_used"] == 60 and out["pieces_used"] == 30, "two margins from every piece"
+
+    both = out["scores"].merge(pd.DataFrame({"athlete": squad["name"], "true": worth}), on="athlete")
+    found = np.corrcoef(both["boat_moving"], both["true"])[0, 1]
+    assert found > 0.9, f"correlation with the made-up scores was only {found:.2f}"
+
+    offsets = out["offsets"].set_index("boat")
+    for boat, seconds in bias.items():
+        truth = seconds * 500 / PIECE_LENGTH
+        guess, pm = offsets.loc[boat, "offset"], offsets.loc[boat, "plus_minus"]
+        assert abs(guess - truth) <= pm, f"boat {boat}: {guess:.2f} vs {truth:.2f} (+-{pm:.2f})"
+    say(f"correlation {found:.2f} from 60 margins, both lane biases inside their 95% ranges")
+
+
+# ---- 8. Eights ------------------------------------------------------------------------------
+def test_an_eight_is_scored_on_the_same_scale():
+    """A piece recorded as an 8+ has eight seats, so one athlete is an eighth of the boat and the
+    margins are correspondingly small. Someone worth 2 s/500 should still come out at about 2.
+
+    The sharp check is at the end: feeding the very same margins back in labelled as a four, which
+    is the mistake a coach could make on the Enter Piece page, should roughly halve every score,
+    because the only thing that changed is the crew size the margins are divided by.
+
+    Note for anyone extending this: the error bars do NOT come out wider in an eight than in a four
+    over the same pieces, which is the opposite of what you might expect. Most of the +- on a single
+    score is the one thing the pieces can never show - how quick the squad is on average - and that
+    part shrinks as the squad grows. It cancels when two athletes are compared with each other."""
+    squad = fake_squad(16)                                   # two 8s
+    worth = [2.0, -2.0, 1.0, -1.0, 1.5, -1.5, 0.5, -0.5,
+             0.75, -0.75, 1.25, -1.25, 0.25, -0.25, 0.0, 0.0]
+    scores = dict(zip(squad["name"], worth))
+    pieces = shuffled_pieces(squad, scores, crew_size=8, pieces=60, noise=0.4, seed=9)
+    assert (pieces["boat_class"] == "8+").all()
+    out = fit_learning(pieces, squad)
+
+    both = out["scores"].merge(pd.DataFrame({"athlete": squad["name"], "true": worth}), on="athlete")
+    found = np.corrcoef(both["boat_moving"], both["true"])[0, 1]
+    assert found > 0.8, f"correlation with the made-up scores was only {found:.2f}"
+    best, best_pm = recovered(out, "Athlete 01")
+    assert abs(best - 2.0) < 0.6, f"the best athlete came out at {best:.2f}, not about 2.0"
+
+    mislabelled = pieces.copy()
+    mislabelled["boat_class"] = "4- / 4+"
+    as_a_four = recovered(fit_learning(mislabelled, squad), "Athlete 01")[0]
+    assert abs(as_a_four - best / 2) < 0.15 * best, \
+        f"calling the same margins a four gave {as_a_four:.2f}, not about half of {best:.2f}"
+    say(f"best athlete {best:+.2f} +-{best_pm:.2f} against a true 2.0, correlation {found:.2f}; "
+        f"the same margins called a four give {as_a_four:+.2f}, half as much")
 
 
 # ---- Running them --------------------------------------------------------------------------

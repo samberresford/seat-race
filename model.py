@@ -11,6 +11,12 @@ import pandas as pd
 # seats in each boat class
 BOATS = {"8+": 8, "4- / 4+": 4, "2-": 2}
 
+# How far from "exactly as quick as their erg predicts" an athlete is assumed to be before any
+# piece has been rowed, in seconds per 500 m: one standard deviation of the prior in fit_learning.
+# Someone the pieces say nothing about comes out of the fit at 0 with this much uncertainty, so
+# the pages use it for anyone who hasn't raced at all and the two agree by construction.
+TECH_SPREAD = 1.5
+
 # rough club men's boat speeds in metres per second (about a 6:00 8+, 6:40 4-, 7:20 2-)
 # only used to turn a power gap into a predicted margin in seconds
 BOAT_SPEED = {"8+": 5.6, "4- / 4+": 5.0, "2-": 4.5}
@@ -42,7 +48,8 @@ def on_water_order(squad, learned):
     known = learned["scores"].set_index("athlete") if learned else None
     table = squad[["name", "side", "best_2k"]].copy()
     table["boat_moving"] = table["name"].map(known["boat_moving"]).fillna(0.0) if known is not None else 0.0
-    table["plus_minus"] = table["name"].map(known["plus_minus"]).fillna(2.9) if known is not None else 2.9
+    unraced = 1.96 * TECH_SPREAD              # what the fit gives someone it knows nothing about
+    table["plus_minus"] = table["name"].map(known["plus_minus"]).fillna(unraced) if known is not None else unraced
     table["races"] = table["name"].map(known["races"]).fillna(0).astype(int) if known is not None else 0
     table["on_water"] = -erg_weight * table["best_2k"].apply(to_seconds) / 4 + table["boat_moving"]
     return table.sort_values("on_water", ascending=False)
@@ -161,6 +168,37 @@ def piece_rows(pieces, known_names):
     return blocks
 
 
+def opposing_pieces(pieces):
+    """For every pair of athletes, how many pieces they rowed in opposite boats.
+
+    This is weaker evidence than a head-to-head. A head-to-head swaps just those two and holds
+    everything else still, so the change in margin is about them. Being in opposite boats only
+    says they raced each other on the same water on the same day, with everything else moving
+    around them. It is still the thing a coach means by "have these two actually raced?", and
+    it is the only answer available when half a crew rotates or three boats race at once, where
+    no head-to-head can ever form.
+
+    It deliberately reports no margin. The gap between two boats belongs to the eight or twelve
+    people sitting in them, not to one pair; dividing it up is fit_learning's job, and how well
+    it managed is in that pair's error bars, not in a count of pieces.
+    """
+    faced = {}
+    for piece in pieces.itertuples():
+        crews = [crew(getattr(piece, BOAT_CELLS[0], None))]
+        for number in (2, 3, 4):                         # a boat with no margin measured nothing
+            margin = getattr(piece, MARGIN_CELLS[number - 1], None)
+            if margin is not None and not pd.isna(margin):
+                crews.append(crew(getattr(piece, BOAT_CELLS[number - 1], None)))
+        crews = [names for names in crews if names]
+        for i, one in enumerate(crews):
+            for other in crews[i + 1:]:
+                for a in one:
+                    for b in other:
+                        pair = frozenset((a, b))
+                        faced[pair] = faced.get(pair, 0) + 1
+    return faced
+
+
 def _whitener(size):
     """Margins in one piece are all measured against Boat 1, so they share Boat 1's own timing
     wobble: any two of them are correlated by a half, not independent. Writing one margin's
@@ -173,7 +211,7 @@ def _whitener(size):
     return vectors @ np.diag(values ** -0.5) @ vectors.T
 
 
-def fit_learning(pieces, squad, tech_spread=1.5, stroke_spread=1.0, noise=0.5):
+def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, noise=0.5):
     """Learn from every recorded piece how much each athlete moves a boat beyond their erg,
     and how much each stroke lifts a crew.
 
