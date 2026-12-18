@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/no_real_data.py\"",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/tools/real_data_guard.py\" --hook",
             "statusMessage": "Checking no real athlete data is being committed"
           }
         ]

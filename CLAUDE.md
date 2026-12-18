@@ -16,8 +16,20 @@ Everything tracked here runs on the fakes instead: `sample_squad.csv` and
 `sim_pieces.csv`, whose athletes are called "Athlete 01"…"Athlete 16". New
 fixtures, tests and examples use generated or "Athlete NN" names too. Never copy
 a real name into a tracked file, a test, a comment or a commit message, and never
-`git add -f` an ignored file. A hook in `.claude/settings.json` blocks a commit
-that stages one of these files, but it is a backstop, not permission to try.
+`git add -f` an ignored file.
+
+`tools/real_data_guard.py` refuses a commit that stages one of those files. Two
+hooks call it: git's own `pre-commit`, which catches every commit from anywhere,
+and Claude Code's, which refuses the command before git runs. In a fresh clone,
+point git at the hook once:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+It is a backstop, not permission to try, and `--no-verify` walks straight past
+it. The guard reads file names only, never contents — `gsheets_key.json` is a
+live key.
 
 ## Run the tests before every commit
 

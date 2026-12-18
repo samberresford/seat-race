@@ -43,7 +43,7 @@ python tests/test_model.py     # optional: checks the maths (or: pytest tests)
 streamlit run app.py
 ```
 
-Without any setup it runs on `sample_squad.csv`, a made-up squad, and saves to local files. The public demo starts from `demo_app.py` with `demo = true` in its secrets, which gives every visitor their own copy of the made-up data. The club version saves to a private Google Sheet: each squad signs in with its own password and only sees its own athletes and results, and nobody using the app can see the sheet itself. Real athlete data never goes on GitHub.
+Without any setup it runs on `sample_squad.csv`, a made-up squad, and saves to local files. The public demo starts from `demo_app.py` with `demo = true` in its secrets, which gives every visitor their own copy of the made-up data. The club version saves to a private Google Sheet: each squad signs in with its own password and only sees its own athletes and results, and nobody using the app can see the sheet itself. Real athlete data never goes on GitHub: the club's own files are gitignored, and `git config core.hooksPath .githooks` turns on a pre-commit hook that refuses a commit holding one of them.
 
 ## What I learned
 
