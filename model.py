@@ -4,8 +4,12 @@ Keeping it in one file means every page ranks athletes the same way.
 """
 import os
 
+import math
+
 import numpy as np
 import pandas as pd
+
+from recency import recency_weights
 
 
 # seats in each boat class
@@ -280,6 +284,36 @@ def margin_rows(margins, known_names):
     return blocks
 
 
+def read_blocks(pieces, margins, split, half_life=None):
+    """Every piece and margin-only result as measurement blocks, faded by how old it is.
+
+    Returns (blocks, how many of them are pieces, {session: recency weight}). Two weights end up
+    on each row and they mean different things:
+
+      * "weight" is how much of a say the row gets - a coach's own "check" mark times the
+        recency weight. This is what block_scale reads.
+      * "recency" is the recency weight alone, kept so the noise estimate in fit_learning can
+        tell a row that is merely OLD (its noise is the same, it just matters less) from a row
+        the coach doesn't trust (its noise really is bigger).
+
+    `half_life` is in days and None means no fading; see recency.py.
+    """
+    blocks = piece_rows(pieces, split)
+    from_pieces = len(blocks)
+    if margins is not None and not margins.empty:
+        blocks = blocks + margin_rows(margins, split)
+    labels = [str(s) for s in pieces["session"]] if pieces is not None and "session" in pieces else []
+    if margins is not None and "session" in margins:
+        labels += [str(s) for s in margins["session"]]
+    fade = recency_weights(labels, half_life)
+    for block in blocks:
+        factor = fade.get(block[0]["session"], 1.0)
+        for row in block:
+            row["recency"] = factor
+            row["weight"] = row["weight"] * factor
+    return blocks, from_pieces, fade
+
+
 def block_scale(block):
     """How one piece's margins are turned into rows with the same, independent noise.
 
@@ -428,7 +462,8 @@ def design(blocks, split, tech_spread=TECH_SPREAD, stroke_spread=1.0):
 
 
 def schedule_covariance(schedule, squad, boat_class, piece_length, noise=0.5,
-                        tech_spread=TECH_SPREAD, stroke_spread=1.0, session="Planned"):
+                        tech_spread=TECH_SPREAD, stroke_spread=1.0, session="Planned",
+                        already=None, session_length=None):
     """How well a session would pin everybody down, worked out before it is rowed.
 
     `schedule` is a list of runs; each run is a list of crews, stroke to bow, boat by boat, so
@@ -450,11 +485,22 @@ def schedule_covariance(schedule, squad, boat_class, piece_length, noise=0.5,
     Each boat keeps its hull and its cox for the whole session, so each boat number gets exactly
     one free offset with no prior on it - the same nuisance number fit_learning gives a boat in a
     real session, soaking up its lane, its cox's weight and its rigging.
+
+    Two optional extras let it answer "what would more racing buy us?":
+
+      * `already` is (pieces, margins, half_life), or blocks from read_blocks: racing already
+        done. Its rows go into the same
+        equations, so the covariance returned is for the old and the planned pieces TOGETHER.
+        Information only ever adds, which is why more racing can only shrink the error bars.
+        The planned pieces are counted at full weight, as if raced on the latest day so far.
+      * `session_length` splits the schedule into separate sessions of that many runs, each with
+        its own free offsets, the way separate days on the water would have.
     """
     split = dict(zip(squad["name"], squad["best_2k"].apply(to_seconds) / 4))
     rows = []
     for number, run in enumerate(schedule, start=1):
-        row = {"session": session, "piece": number, "boat_class": boat_class,
+        label = session if not session_length else f"{session} {1 + (number - 1) // session_length}"
+        row = {"session": label, "piece": number, "boat_class": boat_class,
                "piece_length": float(piece_length)}
         for j, boat in enumerate(run, start=1):
             row[BOAT_CELLS[j - 1]] = "|".join(boat)
@@ -464,6 +510,15 @@ def schedule_covariance(schedule, squad, boat_class, piece_length, noise=0.5,
                 row[MARGIN_CELLS[j - 1]] = 0.0
         rows.append(row)
     blocks = piece_rows(pd.DataFrame(rows), split)
+    for block in blocks:
+        for row in block:
+            row["recency"] = 1.0
+    planned_blocks = len(blocks)
+    if already is not None:
+        if isinstance(already, tuple):
+            old_pieces, old_margins, old_half_life = already
+            already, _, _ = read_blocks(old_pieces, old_margins, split, old_half_life)
+        blocks = already + blocks         # `already` may also be blocks read earlier, to save time
     built = design(blocks, split, tech_spread, stroke_spread)
     # Every athlete in the schedule must have ended up with a column, or the covariance that
     # comes back is quietly about a different session than the one asked about. piece_rows drops
@@ -471,8 +526,8 @@ def schedule_covariance(schedule, squad, boat_class, piece_length, noise=0.5,
     # in the squad, would otherwise sail through and give confident nonsense.
     planned = {name for run in schedule for boat in run for name in boat}
     missing = sorted(planned - set(built["at"]))
-    if missing or len(blocks) != len(schedule):
-        raise ValueError(f"the schedule didn't turn into usable pieces: {len(blocks)} of "
+    if missing or planned_blocks != len(schedule):
+        raise ValueError(f"the schedule didn't turn into usable pieces: {planned_blocks} of "
                          f"{len(schedule)} runs read, {len(missing)} athletes with no column"
                          + (f" (first: {missing[0]})" if missing else ""))
     X = built["X"]
@@ -481,7 +536,7 @@ def schedule_covariance(schedule, squad, boat_class, piece_length, noise=0.5,
 
 
 def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, noise=0.5,
-                 margins=None):
+                 margins=None, half_life=None):
     """Learn from every recorded piece how much each athlete moves a boat beyond their erg,
     and how much each stroke lifts a crew.
 
@@ -502,18 +557,19 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
     margin_rows), so a squad whose older racing is only remembered as margins is ranked on one
     scale with the pieces it has rowed since.
 
+    `half_life` (days, None = off) makes recent racing count for more: each result is weighted
+    by 0.5 ** (days before the latest session / half_life), so an athlete who has improved is
+    judged on what they are doing now. See recency.py for how a session's date is read.
+
     Scores start at 0 and only move away when the pieces back it up (a ridge prior).
     All numbers are in seconds per 500 m for one rower, so 8s, 4s and 2s compare.
     """
     split = dict(zip(squad["name"], squad["best_2k"].apply(to_seconds) / 4))
-    blocks = piece_rows(pieces, split)
-    from_pieces = len(blocks)
-    if margins is not None and not margins.empty:
-        blocks = blocks + margin_rows(margins, split)
+    blocks, from_pieces, fade = read_blocks(pieces, margins, split, half_life)
     rows = [row for block in blocks for row in block]
     if not rows:
         return None
-
+    recency = np.array([row["recency"] for row in rows])
     # the equations themselves (matrix, columns and priors) come from design(), which knows
     # nothing about the margins; all that is left to do here is the right-hand side
     built = design(blocks, split, tech_spread, stroke_spread)
@@ -536,10 +592,18 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
     coef, cov = solve(noise)
     for _ in range(5):                                   # measure the noise from the leftovers
         resid = y - X @ coef
-        # how many parameters the data actually pays for: offsets cost a whole one each, shrunk
-        # scores cost less than one. This is the usual ridge count, trace of the hat matrix.
-        spent = float(np.trace(cov @ (X.T @ X))) / noise ** 2
-        spare = len(rows) - spent
+        # How many rows' worth of noise there is left to measure from. Each row's "leverage" is
+        # how much of it the fit has already used up on its own parameters: a boat's offset
+        # swallows one whole row's worth between its pieces, a shrunk score less than one. For
+        # ordinary rows this adds up to the usual ridge count, trace of the hat matrix.
+        #
+        # A faded row is the same stopwatch, merely less relevant, so it is worth only its
+        # recency weight as a measure of noise AND only that much of whatever it spent: an old
+        # session's offsets are fitted almost entirely from its own faint rows, so they cost
+        # that session's faint weight, not a whole parameter each. Counting them whole made the
+        # noise estimate read about 50% too high once old sessions were faded.
+        leverage = np.einsum("ij,jk,ik->i", X, cov, X) / noise ** 2
+        spare = float(np.sum(recency * (1.0 - leverage)))
         if len(rows) < 10 or spare < 2:
             break                                        # too little data: keep the starting noise
         fresh = max(0.05, float(np.sqrt(float(resid @ resid) / spare)))
@@ -602,4 +666,85 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
         "noise": noise, "results_used": len(rows), "scores": scores, "strokes": stroke_scores,
         "checked": checked, "offsets": offset_table, "pieces_used": from_pieces,
         "margins_used": len(blocks) - from_pieces,
+        # what the probability and planning functions need: every coefficient with its covariance,
+        # and which column belongs to whom (column 0 is the erg weight)
+        "coef": coef, "cov": cov, "at": built["at"], "split": split,
+        "half_life": half_life, "recency": fade,
     }
+
+
+# ---- How sure are we that A is quicker than B? ---------------------------------------------
+def difference_sd(cov, at, split, a, b):
+    """The standard deviation, in seconds per 500 m for one rower, of "A's speed on the water
+    minus B's", read from a covariance matrix.
+
+    An athlete's speed on the water is -erg_weight x split + boat_moving, so the difference
+    involves three kinds of unknown: A's score, B's score, and the erg weight (which multiplies
+    the gap between their splits). All three come from `cov`, and what they get wrong TOGETHER
+    cancels - exactly the cancelling comparison_spread in session_design relies on:
+
+        var = d' cov d,   with d = +1 on A, -1 on B, and -(split_a - split_b) on the erg weight.
+
+    Someone who isn't in the fit at all (no usable piece) has no column, so they are given the
+    spread the model assumes before any racing, TECH_SPREAD.
+    """
+    d = np.zeros(cov.shape[0])
+    d[0] = -(split[a] - split[b])
+    extra = 0.0
+    for name, sign in ((a, 1.0), (b, -1.0)):
+        if name in at:
+            d[at[name]] += sign
+        else:
+            extra += TECH_SPREAD ** 2
+    return math.sqrt(max(float(d @ cov @ d) + extra, 0.0))
+
+
+def gap_on_water(learned, split, a, b):
+    """(best estimate, standard deviation) of how much quicker A is than B on the water, in
+    seconds per 500 m for one rower: positive = A quicker. `learned` is fit_learning's answer, or
+    None before any racing, when only the ergs (and the prior's doubt about them) are known."""
+    gap_in_split = split[a] - split[b]
+    if learned is None:
+        # nothing raced: the erg weight is 1 give or take 0.5, nobody's boat-moving is known
+        return -gap_in_split, math.sqrt(2 * TECH_SPREAD ** 2 + (0.5 * gap_in_split) ** 2)
+    at, coef = learned["at"], learned["coef"]
+    mean = -coef[0] * gap_in_split
+    mean += (coef[at[a]] if a in at else 0.0) - (coef[at[b]] if b in at else 0.0)
+    return float(mean), difference_sd(learned["cov"], at, split, a, b)
+
+
+def chance_faster(learned, split, a, b):
+    """The probability, between 0 and 1, that A is genuinely quicker than B on the water.
+
+    The fit says A is quicker by `gap` seconds per 500 m, give or take `sd`. Reading that as a
+    bell curve centred on the gap, the chance the true gap is above zero is the chance a bell
+    curve lands above -gap/sd. This is the model's own belief given everything it has seen (and
+    its prior that nobody beats their erg until pieces show it) - not a promise about the water:
+    it can only be as good as the margins and the noise estimate behind it.
+    """
+    gap, sd = gap_on_water(learned, split, a, b)
+    if sd <= 0:
+        return 0.5
+    return 0.5 * (1 + math.erf(gap / sd / math.sqrt(2)))
+
+
+def show_chance(p):
+    """A probability as a whole-number percentage, never "0%" or "100%": a model can't be
+    certain, and a coach who reads 100% will stop double-checking."""
+    return ">99%" if p > 0.995 else "<1%" if p < 0.005 else f"{p:.0%}"
+
+
+def describe_confidence(p):
+    """What a probability means to a coach, in a few words. Works for p or 1 - p alike: 95% that
+    A is quicker and 5% that A is quicker are equally firm calls, just opposite ones."""
+    firm = max(p, 1 - p)
+    wrong = 1 / (1 - firm) if firm < 0.99 else 100
+    if firm < 0.60:
+        return "a toss-up: the evidence barely separates them"
+    if firm >= 0.99:
+        return "firm: you'd expect to be wrong less than 1 time in 100"
+    if firm < 0.80:
+        return f"a lean, not a call: you'd expect to be wrong about 1 time in {wrong:.0f}"
+    if firm < 0.90:
+        return f"fairly sure: you'd expect to be wrong about 1 time in {wrong:.0f}"
+    return f"firm: you'd expect to be wrong about 1 time in {wrong:.0f}"

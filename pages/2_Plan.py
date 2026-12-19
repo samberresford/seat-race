@@ -10,7 +10,7 @@ import streamlit as st
 from model import (BOATS, TECH_SPREAD, fit_learning, load_results, opposing_pieces,
                    short_name, to_seconds)
 from session_design import check_entry, crew_order, design_session
-from storage import (load_json, load_margins, load_pieces, load_squad, require_password,
+from storage import (load_half_life, load_json, load_margins, load_pieces, load_squad, require_password,
                      save_json)
 
 require_password()
@@ -18,15 +18,16 @@ require_password()
 
 @st.cache_data(show_spinner="Trying thousands of sessions...")
 def design_cached(squad, stroke_side, bow_side, boats, boat_class, piece_length, runs, seed,
-                  candidates=2000):
+                  candidates=2000, priorities=()):
     """The session designer, remembered between reruns.
 
     Streamlit re-runs the whole page on every click, and a 2,000 session search takes a second
     or two, so without this a coach would wait again every time they touched anything. The
     sides come in as tuples because the cache has to be able to tell one set of inputs from
-    another."""
+    another. `priorities` is a tuple of (a, b, extra weight) for the same reason."""
     return design_session(squad, list(stroke_side), list(bow_side), boats, boat_class,
-                          piece_length, runs=runs, seed=seed, candidates=candidates)
+                          piece_length, runs=runs, seed=seed, candidates=candidates,
+                          priorities={(a, b): weight for a, b, weight in priorities})
 
 st.title("Plan")
 st.caption("Plans the swaps a coach would want: close calls, unanswered questions and people who "
@@ -43,7 +44,7 @@ split = dict(zip(squad["name"], squad["best_2k"].apply(to_seconds) / 4))
 # Before any results it's just the erg; the learning model adds each athlete's boat-moving score.
 recorded = load_pieces()
 remembered = load_margins()
-learned = (fit_learning(recorded, squad, margins=remembered)
+learned = (fit_learning(recorded, squad, margins=remembered, half_life=load_half_life())
            if not (recorded.empty and remembered.empty) else None)
 # "have these two raced?" is answered by head-to-heads from consecutive single-swap pieces, and
 # by the older results that are remembered only as a margin - both are a race between two named
@@ -154,8 +155,18 @@ with st.expander("Multi-boat session: everyone racing, 2-4 boats", expanded=Fals
         st.info(f"Ready: {mb_want} a side in {int(mb_boats)} x {race_in} over {int(mb_runs)} runs. "
                 "Turn this on to design it.")
     else:
+        # Pairs the Selection page found still need racing (saved there as need_racing): the
+        # designer counts them extra, so the session leans towards pinning these athletes down.
+        mb_here = set(mb_names["S"]) | set(mb_names["B"])
+        mb_priorities = tuple((a, b, float(w)) for a, b, w in (load_json("need_racing") or [])
+                              if a in mb_here and b in mb_here)
+        if mb_priorities:
+            st.caption(f"Favouring {len(mb_priorities)} close call(s) the Selection page asked "
+                       "for: " + ", ".join(f"{a} v {b}" for a, b, _ in mb_priorities[:4])
+                       + (" ..." if len(mb_priorities) > 4 else "") + ".")
         mb_out = design_cached(squad, tuple(mb_names["S"]), tuple(mb_names["B"]), int(mb_boats),
-                               race_in, int(piece_m), int(mb_runs), int(mb_seed))
+                               race_in, int(piece_m), int(mb_runs), int(mb_seed),
+                               priorities=mb_priorities)
 
         # ---- What the session would be worth -------------------------------------
         # The headline is the average 95% range on a same-side comparison: how precisely the

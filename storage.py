@@ -17,6 +17,8 @@ import os
 import pandas as pd
 import streamlit as st
 
+from recency import DEFAULT_HALF_LIFE
+
 # A piece can have 2, 3 or 4 boats. Boat 1 is the reference: "margin" is Boat 2's gap to it,
 # "margin3" and "margin4" are Boat 3's and Boat 4's, all positive when Boat 1 is ahead.
 # Pieces saved before 3- and 4-boat pieces existed leave the extra columns blank.
@@ -281,6 +283,21 @@ def save_json(name, value):
     else:
         with open(_file(f"{name}.json"), "w") as f:
             json.dump(value, f, indent=1)
+
+
+def load_half_life():
+    """How many days it takes a result to count half as much, or None if fading is switched off.
+
+    Kept as one saved setting so every page that fits the model - Squad, Plan, Selection and
+    Learning - ranks athletes with the same half-life and so shows the same order."""
+    saved = load_json("half_life")
+    if not saved:
+        return DEFAULT_HALF_LIFE
+    return float(saved.get("days", DEFAULT_HALF_LIFE)) if saved.get("on", True) else None
+
+
+def save_half_life(days, on=True):
+    save_json("half_life", {"days": float(days), "on": bool(on)})
 
 
 # ---- Accounts: one password per squad, at your club or another club --------------------

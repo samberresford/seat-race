@@ -110,6 +110,46 @@ def four_boat_session(squad, rng, name="Sim 7", pieces=8, seats=4):
     return pd.DataFrame(rows)
 
 
+def drifting_season(squad, rng, sessions=12, improvers=(), gain_per_week=0.0, first_day="2026-01-05",
+                    boats=4, runs=8):
+    """A pretend season in which some athletes get quicker as the weeks go by.
+
+    One session a week, each of `boats` fours rotating half their crews every run (the same
+    rotation the session designer builds), so everybody races everybody over the season. Each
+    athlete starts at their hidden boat-moving score; an athlete named in `improvers` gains
+    `gain_per_week` s/500 more every week (so `gain_per_week=0.1` over 12 weeks is +1.2 s/500,
+    about the size of the whole spread between athletes). Nobody else changes. Lane bias and
+    timing wobble are put in just as four_boat_session does, so the pieces look like real ones.
+
+    `squad` must already have true_boat_moving (see hidden_scores). Sessions are labelled with
+    their date, which is how the app reads when they were raced."""
+    from datetime import date, timedelta
+    from session_design import crew_order, rotation_schedule
+    stroke_side = sorted(squad[squad["side"] == "S"]["name"])[:2 * boats]
+    bow_side = sorted(squad[squad["side"] == "B"]["name"])[:2 * boats]
+    start = date.fromisoformat(first_day)
+    rows = []
+    for week in range(sessions):
+        label = f"{start + timedelta(days=7 * week)} wk{week + 1}"
+        ability = {row.name: -row.split + row.true_boat_moving
+                   + (gain_per_week * week if row.name in improvers else 0.0)
+                   for row in squad.itertuples()}
+        bias = {j: rng.normal(0, 1.0) for j in range(2, boats + 1)}      # each boat's own lane/cox/rigging
+        schedule = rotation_schedule(stroke_side, bow_side, boats, 4, runs, rng)
+        for piece, run in enumerate(schedule, start=1):
+            crews = [crew_order(boat) for boat in run]
+            per_500 = [sum(ability[n] for n in crew) / 4 for crew in crews]
+            wobble = rng.normal(0, NOISE / np.sqrt(2), boats)
+            times = [-per_500[i] * PIECE_LENGTH / 500 + wobble[i] for i in range(boats)]
+            row = {"session": label, "piece": piece, "boat_class": "4- / 4+", "piece_length": PIECE_LENGTH}
+            for j, crew in enumerate(crews, start=1):
+                row[f"boat{j}"] = "|".join(crew)
+                if j > 1:
+                    row["margin" if j == 2 else f"margin{j}"] = round(times[j - 1] - times[0] + bias[j], 2)
+            rows.append(row)
+    return pd.DataFrame(rows)
+
+
 def whole_season():
     squad = hidden_scores(pd.read_csv("sample_squad.csv"), np.random.default_rng(42))
     swaps = swap_sessions(squad, np.random.default_rng(42))
