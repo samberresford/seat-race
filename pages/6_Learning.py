@@ -4,7 +4,9 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 from model import fit_learning
-from storage import MARGIN_COLUMNS, load_margins, load_pieces, load_squad, require_password
+from recency import MIN_RECENCY_WEIGHT, SEASON_DATES, session_date
+from storage import (MARGIN_COLUMNS, load_half_life, load_margins, load_pieces, load_squad,
+                     require_password, save_half_life)
 
 require_password()
 
@@ -32,10 +34,47 @@ if pieces.empty and margins.empty:
     st.info("No pieces to learn from yet. Enter some pieces first.")
     st.stop()
 
-out = fit_learning(pieces, squad, margins=margins)
+# ---- How fast old results fade -------------------------------------------------
+# Athletes change, so a result from last month says less than one from last week. A result loses
+# half its weight every `half-life` days, counted back from the latest session. The setting is
+# saved and shared: Squad, Plan and Selection use the same one, so every page ranks alike.
+saved = load_half_life()
+st.subheader("Recent racing counts more")
+c1, c2 = st.columns([1, 2])
+fade_on = c1.toggle("Fade older results", value=saved is not None)
+chosen = c2.number_input("Half-life (days)", 1, 730, int(saved or 28), 1, disabled=not fade_on,
+                         help="After this many days a result counts half as much as the newest "
+                              "one; after twice as many, a quarter. Short follows improvement "
+                              "quickly but is noisier; long is steadier but slower to notice "
+                              "an athlete who has changed.")
+half_life = float(chosen) if fade_on else None
+if half_life != saved:
+    save_half_life(chosen, fade_on)
+
+out = fit_learning(pieces, squad, margins=margins, half_life=half_life)
 if out is None:
     st.info("None of the recorded pieces match athletes in the squad file.")
     st.stop()
+
+if half_life:
+    weights = out["recency"]
+    undated = [label for label in weights if session_date(label) is None]
+    st.caption(f"A result's weight is 0.5 ^ (days before the latest session / {half_life:g}), "
+               f"and never drops below {MIN_RECENCY_WEIGHT:g}, so old racing fades to a faint "
+               "starting point rather than vanishing.")
+    if undated:
+        st.caption(f"{len(undated)} session(s) have no date in their name (they start with "
+                   "year-month-day, like 2026-11-14), so they count in full.")
+    old_seasons = {season: when for season, when in SEASON_DATES.items()
+                   if any(label.startswith(season) for label in weights)}
+    if old_seasons:
+        st.caption("Seasons with no recorded dates are given an approximate one: "
+                   + "; ".join(f"{season} = {when:%d %B %Y}" for season, when in old_seasons.items())
+                   + ". Change them in recency.py (SEASON_DATES).")
+    with st.expander("What each session counts for"):
+        st.dataframe(pd.DataFrame({"session": list(weights), "date": [session_date(label)
+                     for label in weights], "weight": [round(w, 3) for w in weights.values()]}),
+                     hide_index=True)
 
 # ---- Headline numbers --------------------------------------------------------
 c1, c2, c3 = st.columns(3)
