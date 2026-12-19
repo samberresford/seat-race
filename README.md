@@ -1,5 +1,7 @@
 # Seat Racing
 
+[![tests](https://github.com/samberresford/seat-race/actions/workflows/tests.yml/badge.svg)](https://github.com/samberresford/seat-race/actions/workflows/tests.yml)
+
 A crew selection tool I built for the University of Exeter Boat Club (about 300 members). It plans seat races, records results on the launch, and learns from every result how much each athlete really moves a boat compared with what their erg score predicts.
 
 **Try the demo:** [seat-race-demo.streamlit.app](https://seat-race-demo.streamlit.app). It uses a made-up squad and a pretend season, so there's no real athlete data, and anything you change stays in your own browser tab. The app may take about 30 seconds to wake up.
