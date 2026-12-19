@@ -98,15 +98,50 @@ def head_to_heads(pieces):
     return pd.DataFrame(rows)
 
 
+def margin_results(margins):
+    """Margin-only results in the same shape head_to_heads gives, so one table can hold both.
+
+    `difference` is the seconds one athlete is worth over the other, which is half the recorded
+    change in the gap between the boats - see margin_rows for why. m1 and m2 are left blank on
+    purpose: the two boats' times are what these results no longer have.
+    """
+    rows = []
+    for result in margins.itertuples():
+        winner, loser = getattr(result, "winner", None), getattr(result, "loser", None)
+        if not isinstance(winner, str) or not isinstance(loser, str):
+            continue
+        margin = getattr(result, "margin", None)
+        if margin is None or pd.isna(margin):
+            continue
+        rows.append({
+            "date": getattr(result, "session", ""),
+            "athlete_a": winner.strip(), "athlete_b": loser.strip(),
+            "m1": None, "m2": None,
+            "piece_length": getattr(result, "piece_length", None),
+            "boat_class": getattr(result, "boat_class", None),
+            "difference": float(margin) / 2,
+            "stroke_swap": False, "strokes_swapped": False,
+            "pieces": "", "lanes_changed": False,
+        })
+    return pd.DataFrame(rows)
+
+
 def load_results():
-    """Every seat race result found in the recorded pieces."""
-    from storage import load_pieces
+    """Every seat race result there is: the head-to-heads hiding in the recorded pieces, and the
+    older results that are remembered only as a margin."""
+    from storage import load_margins, load_pieces
     found = head_to_heads(load_pieces())
+    if not found.empty:
+        found = found[~found["lanes_changed"]].reset_index(drop=True)
+        found["source"] = "pieces"
+    remembered = margin_results(load_margins())
+    if not remembered.empty:
+        remembered["source"] = "margin"
     if found.empty:
+        return remembered.reset_index(drop=True)
+    if remembered.empty:
         return found
-    found = found[~found["lanes_changed"]].reset_index(drop=True)
-    found["source"] = "pieces"
-    return found
+    return pd.concat([found, remembered], ignore_index=True)
 
 
 # ---- Reading pieces into equations ----------------------------------------------------
@@ -114,6 +149,23 @@ def load_results():
 # measured against it, so a piece with B boats gives B - 1 measurements.
 BOAT_CELLS = ["boat1", "boat2", "boat3", "boat4"]
 MARGIN_CELLS = [None, "margin", "margin3", "margin4"]
+
+
+def weight_of(record):
+    """How much of a say this piece or result gets, 1 by default.
+
+    A coach who writes down "check" against a run - an odd time, a stopwatch they don't quite
+    believe - wants it to count, but to count less. A weight of 0.5 does exactly that: the row
+    is scaled so it adds half as much to the fit as a trusted one, which is the same as saying
+    its margin is sqrt(2) times as noisy. A weight of 0 drops it altogether, like a void run.
+    """
+    found = getattr(record, "weight", None)
+    if found is None or (not isinstance(found, str) and pd.isna(found)):
+        return 1.0
+    try:
+        return max(0.0, float(found))
+    except (TypeError, ValueError):
+        return 1.0
 
 
 def crew(cell):
@@ -145,6 +197,9 @@ def piece_rows(pieces, known_names):
         boat1 = crew(getattr(piece, "boat1", None))
         if not boat1 or any(name not in known_names for name in boat1):
             continue                                   # can't use a piece whose Boat 1 is a mystery
+        weight = weight_of(piece)
+        if weight == 0:
+            continue                                   # a void run: recorded, but not raced
         seats = BOATS.get(getattr(piece, "boat_class", None), len(boat1))
         lane = getattr(piece, "lane1", None)
         lane = lane if isinstance(lane, str) and lane else ""
@@ -162,10 +217,92 @@ def piece_rows(pieces, known_names):
                 "seats": seats, "lane1": lane, "margin": float(margin),
                 "crew1": boat1, "crew_other": other,
                 "offset_key": (str(piece.session), number, lane),
+                "kind": "piece", "weight": weight,
             })
         if rows:
             blocks.append(rows)
     return blocks
+
+
+def margin_rows(margins, known_names):
+    """Results where all that survives is "A beat B by so many seconds", turned into the same
+    measurement rows piece_rows produces, so the fit can read both together.
+
+    This is what most seat racing leaves behind: a line in a notebook or a message, long after
+    the boats' times are gone. The one thing to get right is what the margin means. A seat race
+    swaps two athletes between the boats, so the faster athlete's boat gains and the slower
+    athlete's boat loses: the gap between the boats changes by TWICE the difference between the
+    two athletes. The recorded margin is that change in the gap, so halving it gives the
+    difference one athlete is worth over the other - the same halving head_to_heads does.
+
+    Each result becomes a block of one row:
+
+        margin / 2 x 500 / length  =  (winner's ability - loser's ability) / crew size + noise
+
+    Two things are deliberately missing compared with a piece. There is no offset: a seat race
+    is a difference between two runs in the same boats and the same lanes, so whatever bias
+    those boats carried has already cancelled, which is the whole point of racing a swap. And
+    there is no stroke effect: the result does not say who was stroking, or whether anyone
+    changed seats, so assuming anything there would be inventing evidence.
+
+    The price of that cancelling is noise: the result is the difference of two timed margins, so
+    it carries two margins' worth of wobble. block_scale puts that right.
+    """
+    blocks = []
+    for number, result in enumerate(margins.itertuples(), start=1):
+        length = getattr(result, "piece_length", None)
+        if not length or not (length > 0):
+            continue
+        winner = getattr(result, "winner", None)
+        loser = getattr(result, "loser", None)
+        winner = winner.strip() if isinstance(winner, str) else None
+        loser = loser.strip() if isinstance(loser, str) else None
+        if not winner or not loser or winner == loser:
+            continue
+        if winner not in known_names or loser not in known_names:
+            continue                                   # one of them isn't in the squad file
+        margin = getattr(result, "margin", None)
+        if margin is None or pd.isna(margin):
+            continue
+        weight = weight_of(result)
+        if weight == 0:
+            continue
+        boat_class = getattr(result, "boat_class", None)
+        blocks.append([{
+            "session": str(getattr(result, "session", "")), "piece": number, "boat": 2,
+            "boat_class": boat_class, "piece_length": float(length),
+            "seats": BOATS.get(boat_class, 4), "lane1": "",
+            # the per-boat difference, which is half the change in the gap between the boats
+            "margin": float(margin) / 2,
+            "crew1": [winner], "crew_other": [loser],
+            "offset_key": None, "kind": "margin", "weight": weight,
+        }])
+    return blocks
+
+
+def block_scale(block):
+    """How one piece's margins are turned into rows with the same, independent noise.
+
+    Four things happen here, and they all have to happen in one place, because the fit undoes
+    this scaling again to show a coach a real margin:
+
+      * length / 500. A margin wobbles by about the same number of seconds whatever the piece
+        length, so measured over 500 m a short piece is noisier. This leaves every row with the
+        same noise, the single number `noise` the caller supplies.
+      * the whitener. Margins in one piece are all measured against Boat 1, so they share Boat
+        1's own timing wobble; this turns them into the same number of independent ones.
+      * sqrt(2) for a margin-only result, because it is the difference of two timed margins and
+        so carries twice the variance of one. Without it the fit would believe a remembered
+        margin more than the two pieces it came from.
+      * sqrt(weight), so a run the coach only half believes counts half.
+    """
+    first = block[0]
+    scale = (first["piece_length"] / 500) * _whitener(len(block))
+    if first["kind"] == "margin":
+        scale = scale * np.sqrt(2.0)
+    if first["weight"] != 1.0:
+        scale = scale * np.sqrt(first["weight"])
+    return scale
 
 
 def opposing_pieces(pieces):
@@ -214,8 +351,9 @@ def _whitener(size):
 def design(blocks, split, tech_spread=TECH_SPREAD, stroke_spread=1.0):
     """Turn measurement rows into the left-hand side of the equations the fit solves.
 
-    `blocks` is what piece_rows returns - measurement rows grouped by piece - and `split` maps
-    each name to their 2k split in seconds per 500 m. What comes back is the whitened design
+    `blocks` is what piece_rows and margin_rows return - measurement rows grouped by piece, or
+    one row for a result that is only a margin - and `split` maps each name to their 2k split in
+    seconds per 500 m. What comes back is the whitened design
     matrix X, a note of which column means what, and how tightly the prior holds each column.
     Not one measured margin goes into any of it.
 
@@ -235,11 +373,13 @@ def design(blocks, split, tech_spread=TECH_SPREAD, stroke_spread=1.0):
     for row in rows:
         for boat in (row["crew1"], row["crew_other"]):
             names.update(boat)
-            stroked.add(boat[0])
-            sat_elsewhere.update(boat[1:])
+            if row["kind"] == "piece":        # a margin-only result never says who stroked
+                stroked.add(boat[0])
+                sat_elsewhere.update(boat[1:])
     names = sorted(names)
     strokes = sorted(stroked & sat_elsewhere)
-    offsets = sorted({row["offset_key"] for row in rows})
+    # a margin-only result carries no offset: the bias cancelled when the swap was raced
+    offsets = sorted({row["offset_key"] for row in rows if row["offset_key"] is not None})
 
     at = {name: 1 + i for i, name in enumerate(names)}                 # column 0 is the erg weight
     stroke_at = {name: 1 + len(names) + i for i, name in enumerate(strokes)}
@@ -253,20 +393,18 @@ def design(blocks, split, tech_spread=TECH_SPREAD, stroke_spread=1.0):
             for name in boat:
                 X[i, at[name]] += sign * per_seat
                 X[i, 0] += sign * -split[name] * per_seat     # ability = erg_weight x (-split) + ...
-            if boat[0] in stroke_at:
+            if row["kind"] == "piece" and boat[0] in stroke_at:
                 X[i, stroke_at[boat[0]]] += sign * per_seat
-        X[i, offset_at[row["offset_key"]]] = 1.0
+        if row["offset_key"] is not None:
+            X[i, offset_at[row["offset_key"]]] = 1.0
 
-    # Whiten each piece's block, and put every row on the same footing. A margin's noise is
-    # about the same number of seconds whatever the piece length, so measured over 500 m a short
-    # piece is noisier: scaling the row by length/500 fixes that, and leaves every row with the
-    # same noise, which is the single number `noise` the caller supplies (in seconds on one
-    # measured margin). The same scaling has to be applied to the margins, which is why the
-    # scale matrices come back with everything else.
+    # Put every row on the same footing: block_scale above says how, and why. The same scaling
+    # has to be applied to the margins, which is why the scale matrices come back with
+    # everything else - and why the fit can undo it again to show a coach a real margin.
     scales, start = [], 0
     for block in blocks:
         stop = start + len(block)
-        scale = (block[0]["piece_length"] / 500) * _whitener(len(block))
+        scale = block_scale(block)
         X[start:stop] = scale @ X[start:stop]
         scales.append(scale)
         start = stop
@@ -342,7 +480,8 @@ def schedule_covariance(schedule, squad, boat_class, piece_length, noise=0.5,
     return cov, built["at"]
 
 
-def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, noise=0.5):
+def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, noise=0.5,
+                 margins=None):
     """Learn from every recorded piece how much each athlete moves a boat beyond their erg,
     and how much each stroke lifts a crew.
 
@@ -358,11 +497,19 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
     session. That is the job the old model did by subtracting one piece from the next, except
     that it needed a clean single swap to do it, and it threw away every other piece.
 
+    `margins` is optional: results from seasons where the boats' times are long gone and only
+    "A beat B by so many seconds" survives. They go into the very same equations (see
+    margin_rows), so a squad whose older racing is only remembered as margins is ranked on one
+    scale with the pieces it has rowed since.
+
     Scores start at 0 and only move away when the pieces back it up (a ridge prior).
     All numbers are in seconds per 500 m for one rower, so 8s, 4s and 2s compare.
     """
     split = dict(zip(squad["name"], squad["best_2k"].apply(to_seconds) / 4))
     blocks = piece_rows(pieces, split)
+    from_pieces = len(blocks)
+    if margins is not None and not margins.empty:
+        blocks = blocks + margin_rows(margins, split)
     rows = [row for block in blocks for row in block]
     if not rows:
         return None
@@ -435,9 +582,9 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
     unwhitened = np.zeros(len(rows))
     expected = np.zeros(len(rows))
     start = 0
-    for block in blocks:                                 # undo the whitening to show real margins
+    for block, scale in zip(blocks, built["scales"]):    # undo the scaling to show real margins
         stop = start + len(block)
-        back = np.linalg.inv((block[0]["piece_length"] / 500) * _whitener(len(block)))
+        back = np.linalg.inv(scale)
         unwhitened[start:stop] = back @ y[start:stop]
         expected[start:stop] = back @ (X[start:stop] @ coef)
         start = stop
@@ -453,5 +600,6 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
         "erg_weight": coef[0], "erg_weight_pm": 1.96 * se[0],
         "erg_share": erg_part / (erg_part + tech_part) if erg_part + tech_part else 1.0,
         "noise": noise, "results_used": len(rows), "scores": scores, "strokes": stroke_scores,
-        "checked": checked, "offsets": offset_table, "pieces_used": len(blocks),
+        "checked": checked, "offsets": offset_table, "pieces_used": from_pieces,
+        "margins_used": len(blocks) - from_pieces,
     }

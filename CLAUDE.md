@@ -2,13 +2,16 @@
 
 A Streamlit app that works out how fast each rower is from seat-racing margins.
 `model.py` holds the maths, `session_design.py` the planning of a multi-boat session,
-`storage.py` the CSV/Sheets layer, `pages/` the screens.
+`storage.py` the CSV/Sheets layer, `pages/` the screens, `tools/` the odd jobs.
 
 ## Real athlete data never goes on GitHub
 
 The club's own data lives in files that are gitignored and must stay untracked:
 
-- `squad.csv`, `pieces.csv`, `seat_races.csv` — real names, ergs and margins
+- `private/` — the whole folder, and everything under it. Old seasons imported from the
+  club's own spreadsheets: real names, crews and margins. `tools/import_history.py` reads
+  and writes only in here.
+- `squad.csv`, `pieces.csv`, `seat_races.csv`, `margins.csv` — real names, ergs and margins
 - `gsheets_key.json` — a live Google service-account key. Never read it, move it,
   print it or commit it.
 - `.streamlit/secrets.toml` — squad passwords
@@ -32,18 +35,28 @@ It is a backstop, not permission to try, and `--no-verify` walks straight past
 it. The guard reads file names only, never contents — `gsheets_key.json` is a
 live key.
 
+## Running it on a folder of files
+
+`SEAT_RACE_DATA=some/folder streamlit run app.py` reads `squad.csv`, `pieces.csv` and
+`margins.csv` from that folder, never opens Google Sheets and never asks for a password.
+That is how the club's own imported history is looked at, so point it at a folder inside
+`private/` and nothing leaves the laptop.
+
 ## Run the tests before every commit
 
 ```bash
 pytest tests -q
 ```
 
-Twenty-four checks. Eight in `tests/test_model.py` that the fit recovers scores
+Thirty-four checks. Eleven in `tests/test_model.py` that the fit recovers scores
 it was given, agrees with the old single-swap model, puts fours and eights on
-one scale, and estimates its own noise; six in `tests/test_storage.py` on
+one scale, estimates its own noise, and reads a result remembered only as a
+margin as exactly the race it came from; six in `tests/test_storage.py` on
 reading and writing the pieces table; ten in `tests/test_session_design.py` that
 every designed session is one a coach could row, that it beats swapping one
-athlete at a time, and that a seed always gives the same session. Each file also
+athlete at a time, and that a seed always gives the same session; seven in
+`tests/test_import_history.py` that an import drops the void runs, halves the
+doubtful ones, and never wipes a 2k somebody typed in by hand. Each file also
 runs on its own as a script. Fix a failure before committing —
 a wrong score here sends the wrong person to the bank.
 

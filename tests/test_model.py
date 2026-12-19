@@ -297,6 +297,145 @@ def test_an_eight_is_scored_on_the_same_scale():
         f"the same margins called a four give {as_a_four:+.2f}, half as much")
 
 
+# ---- 9. A remembered margin says the same as the pieces it came from --------------------
+SWAP_LENGTH = 1250
+SWAP_CLASS = "4- / 4+"
+
+
+def eight_rowers():
+    """Eight athletes with eight different 2ks, so the erg column is doing real work and the
+    checks below are not passing by accident on a column of zeros."""
+    return pd.DataFrame({
+        "name": [f"Athlete {i:02d}" for i in range(1, 9)],
+        "side": ["S", "B"] * 4,
+        "best_2k": ["6:22.8", "6:08.5", "6:31.0", "6:10.5",
+                    "6:45.2", "6:18.9", "6:05.4", "6:38.1"],
+    })
+
+
+def one_swap_raced(m1, m2):
+    """The two pieces of a seat race: Athlete 03 and Athlete 07 trade boats between them.
+
+    Neither of them strokes, and the strokes never move, so no stroke effect can be told apart
+    here - which keeps this about the swap and nothing else.
+    """
+    return pd.DataFrame([
+        {"session": "Sat", "piece": 1, "boat_class": SWAP_CLASS, "piece_length": SWAP_LENGTH,
+         "boat1": "Athlete 01|Athlete 02|Athlete 03|Athlete 04",
+         "boat2": "Athlete 05|Athlete 06|Athlete 07|Athlete 08", "margin": m1, "lane1": "stroke"},
+        {"session": "Sat", "piece": 2, "boat_class": SWAP_CLASS, "piece_length": SWAP_LENGTH,
+         "boat1": "Athlete 01|Athlete 02|Athlete 07|Athlete 04",
+         "boat2": "Athlete 05|Athlete 06|Athlete 03|Athlete 08", "margin": m2, "lane1": "stroke"},
+    ])
+
+
+def remembered(winner, loser, margin, weight=None, how_many=1):
+    """The same race as all that is left of it years later: who won, who lost, and by how much."""
+    return pd.DataFrame([{"session": "Sat", "boat_class": SWAP_CLASS,
+                          "piece_length": SWAP_LENGTH, "winner": winner, "loser": loser,
+                          "margin": margin, "weight": weight}] * how_many)
+
+
+def test_a_margin_only_result_matches_the_pieces_it_came_from():
+    """The point of the whole margin-only path: entering a seat race as "A beat B by 6.5 s"
+    must give exactly what entering both timed pieces gives.
+
+    Why it can: two pieces in the same boats and the same lanes share one offset, and that
+    offset is free - no prior pulls on it. Fitting it and then throwing it away leaves exactly
+    one thing the two pieces had to say, the change in the margin, which is what the remembered
+    result is. So the information is the same information, not merely a similar amount of it,
+    and the test asserts equality to twelve decimal places rather than a tolerance.
+
+    Two things the halving has to get right, and this test would catch either going wrong.
+    A swap moves the faster athlete INTO one boat and OUT of the other, so the gap between the
+    boats changes by twice what the two athletes differ by: forget the /2 and every score here
+    doubles. And the remembered margin is a DIFFERENCE of two timed margins, so it carries two
+    margins' worth of wobble: forget that and the error bars come out too narrow by sqrt(2).
+    """
+    squad = eight_rowers()
+    m1, m2 = 4.0, -2.5                      # Boat 1 ahead by 4.0 s, then 2.5 s behind
+    gap_change = m1 - m2                    # 6.5 s: Athlete 03 is the quicker of the two
+
+    from_pieces = fit_learning(one_swap_raced(m1, m2), squad)
+    from_margin = fit_learning(pd.DataFrame(), squad,
+                               margins=remembered("Athlete 03", "Athlete 07", gap_change))
+
+    assert from_pieces["pieces_used"] == 2 and from_pieces["margins_used"] == 0
+    assert from_margin["pieces_used"] == 0 and from_margin["margins_used"] == 1
+
+    for name in ("Athlete 03", "Athlete 07"):
+        piece_score, piece_pm = recovered(from_pieces, name)
+        margin_score, margin_pm = recovered(from_margin, name)
+        assert abs(piece_score - margin_score) < 1e-12, \
+            f"{name}: {piece_score:.6f} from the pieces, {margin_score:.6f} from the margin"
+        assert abs(piece_pm - margin_pm) < 1e-12, \
+            f"{name}: +-{piece_pm:.6f} from the pieces, +-{margin_pm:.6f} from the margin"
+    assert abs(from_pieces["erg_weight"] - from_margin["erg_weight"]) < 1e-9
+
+    # the race was won, and by the athlete the margin named
+    quicker = recovered(from_margin, "Athlete 03")[0]
+    assert quicker > 0 and recovered(from_margin, "Athlete 07")[0] < 0
+
+    # and the six who sat still in both boats learn nothing: whatever they contributed was the
+    # same in both pieces, so the boat's own offset could have been it instead
+    sat_still = [f"Athlete {i:02d}" for i in (1, 2, 4, 5, 6, 8)]
+    for name in sat_still:
+        score, pm = recovered(from_pieces, name)
+        assert abs(score) < 1e-9, f"{name} never moved boat but scored {score:.3f}"
+        assert abs(pm - 1.96 * 1.5) < 1e-9, f"{name} should be left at the prior, got +-{pm:.3f}"
+    say(f"both ways give {quicker:+.9f} s/500 for the quicker athlete, same to 1e-12")
+
+
+# ---- 10. A result the coach only half believes counts half -------------------------------
+def test_a_half_weight_result_counts_half():
+    """A run with an odd time is still evidence, just not a whole piece of it. Weight 0.5 says
+    so, and "half" has to mean something exact: one full-weight result must come out identical
+    to the same result entered twice at half weight, because halving the weight halves what the
+    row adds to the fit. On its own a half-weight result moves a score less and leaves a wider
+    range than a full one - it is believed less, not believed differently."""
+    squad = eight_rowers()
+    full = fit_learning(pd.DataFrame(), squad, margins=remembered("Athlete 03", "Athlete 07", 6.5))
+    twice_at_half = fit_learning(pd.DataFrame(), squad,
+                                 margins=remembered("Athlete 03", "Athlete 07", 6.5,
+                                                    weight=0.5, how_many=2))
+    once_at_half = fit_learning(pd.DataFrame(), squad,
+                                margins=remembered("Athlete 03", "Athlete 07", 6.5, weight=0.5))
+
+    whole, whole_pm = recovered(full, "Athlete 03")
+    doubled, doubled_pm = recovered(twice_at_half, "Athlete 03")
+    assert abs(whole - doubled) < 1e-12 and abs(whole_pm - doubled_pm) < 1e-12, \
+        "two half-weight results should add up to exactly one full-weight one"
+
+    part, part_pm = recovered(once_at_half, "Athlete 03")
+    assert 0 < part < whole, f"half weight gave {part:.3f}, which is not inside 0 and {whole:.3f}"
+    assert part_pm > whole_pm, "half the evidence should leave a wider range, not a narrower one"
+    say(f"full {whole:+.3f} +-{whole_pm:.3f}, half {part:+.3f} +-{part_pm:.3f}, "
+        f"two halves {doubled:+.3f}")
+
+
+# ---- 11. A void run is not a run ----------------------------------------------------------
+def test_a_void_piece_is_ignored_completely():
+    """A piece marked void - a timer that failed, a boat that stopped - carries a number that is
+    not a margin. Weight 0 throws it away, and throwing it away has to be total: a wild margin
+    on a void piece must not move anybody by so much as a thousandth."""
+    squad = eight_rowers()
+    raced = one_swap_raced(4.0, -2.5)
+    before = fit_learning(raced, squad)
+
+    nonsense = pd.DataFrame([{
+        "session": "Sat", "piece": 3, "boat_class": SWAP_CLASS, "piece_length": SWAP_LENGTH,
+        "boat1": "Athlete 01|Athlete 03|Athlete 02|Athlete 04",
+        "boat2": "Athlete 05|Athlete 07|Athlete 06|Athlete 08",
+        "margin": 99.0, "lane1": "stroke", "weight": 0}])
+    after = fit_learning(pd.concat([raced, nonsense], ignore_index=True), squad)
+
+    assert after["pieces_used"] == before["pieces_used"] == 2, "the void piece was counted"
+    moved = (after["scores"].set_index("athlete")["boat_moving"]
+             - before["scores"].set_index("athlete")["boat_moving"]).abs().max()
+    assert moved < 1e-12, f"a void piece moved somebody by {moved:.4f} s/500"
+    say(f"a void piece with a 99 s margin moved the biggest score by {moved:.1e} s/500")
+
+
 # ---- Running them --------------------------------------------------------------------------
 def main():
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]

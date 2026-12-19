@@ -4,7 +4,9 @@ Where the app keeps its data, and who can see it.
 With a Google Sheet set up (online, or on your Mac with gsheets_key.json), everything is saved
 to the sheet. Each squad gets its own tabs and its own password, and only ever sees its own data.
 Nobody using the app sees the sheet itself: only you and the app's service account can open it.
-Without a sheet, the app falls back to CSV and JSON files in this folder.
+Without a sheet, the app falls back to CSV and JSON files in this folder. Setting
+SEAT_RACE_DATA to a folder moves those files there and switches Google Sheets off entirely,
+which is how the club's own imported history is looked at on a laptop without uploading it.
 In the public demo (demo = true in its secrets), every visitor gets their own copy of the
 made-up squad and pretend season, kept only in their browser tab, so nobody can change it for anyone else.
 """
@@ -23,6 +25,30 @@ PIECE_COLUMNS = ["session", "piece", "boat_class", "piece_length", "boat1", "boa
 PIECE_COLUMNS += ["boat3", "boat4", "margin3", "margin4"]
 SQUAD_COLUMNS = ["name", "side", "best_2k", "coach_rank"]
 
+# A result where the boats' times are long gone and only the margin survives: who beat whom, by
+# how many seconds, over what. "margin" is the change in the gap between the boats, which is
+# twice what the swapped athletes differ by (model.margin_rows does the halving). "weight" is
+# how much of a say it gets - 0.5 for one the coach only half believes, blank for a full one.
+MARGIN_COLUMNS = ["session", "boat_class", "piece_length", "winner", "loser", "margin",
+                  "weight", "note"]
+
+
+def data_folder():
+    """The folder named by SEAT_RACE_DATA, if one is set, else None.
+
+    Point it at a folder and the app keeps squad.csv, pieces.csv, margins.csv and its small JSON
+    settings there, and never opens Google Sheets or asks for a password. That is how a season
+    imported from old spreadsheets is looked at: the files stay where they are - for the club's
+    own data, in a gitignored folder - and nothing leaves the laptop.
+    """
+    return os.environ.get("SEAT_RACE_DATA") or None
+
+
+def _file(name):
+    """Where a local file lives: in SEAT_RACE_DATA's folder if there is one, else beside the app."""
+    folder = data_folder()
+    return os.path.join(folder, name) if folder else name
+
 
 # ---- Settings and the sheet ---------------------------------------------------------
 def _setting(name):
@@ -36,6 +62,8 @@ def _setting(name):
 @st.cache_resource
 def _sheet():
     """The Google Sheet, or None if it isn't set up (then we use local files)."""
+    if data_folder():
+        return None                                  # reading a folder of files, on purpose
     url = _setting("sheet_url")
     if not url:
         return None
@@ -50,12 +78,14 @@ def _sheet():
 
 
 def demo():
-    return bool(_setting("demo"))
+    return bool(_setting("demo")) and not data_folder()
 
 
 def where():
     if demo():
         return "this browser tab only (it's a demo: changes vanish when you close it)"
+    if data_folder():
+        return f"the files in {data_folder()} (nothing is sent anywhere)"
     return "Google Sheet" if _sheet() is not None else "files on this computer"
 
 
@@ -132,7 +162,7 @@ def _write(base, columns, table):
 
 # ---- The squad and the pieces ----------------------------------------------------------
 def _local_squad_file():
-    return "squad.csv" if os.path.exists("squad.csv") else "sample_squad.csv"
+    return _file("squad.csv") if os.path.exists(_file("squad.csv")) else "sample_squad.csv"
 
 
 def load_squad():
@@ -164,8 +194,8 @@ def load_pieces():
         table = _demo_data("demo_pieces", start).copy()
     elif _sheet() is not None:
         table = _read("pieces", PIECE_COLUMNS, "pieces.csv")
-    elif os.path.exists("pieces.csv"):
-        table = pd.read_csv("pieces.csv")
+    elif os.path.exists(_file("pieces.csv")):
+        table = pd.read_csv(_file("pieces.csv"))
     else:
         table = pd.DataFrame(columns=PIECE_COLUMNS)
     # A sheet or CSV written before 3- and 4-boat pieces existed has none of the extra
@@ -176,8 +206,9 @@ def load_pieces():
         if column not in table:
             table[column] = None
     table = table[PIECE_COLUMNS + [c for c in table.columns if c not in PIECE_COLUMNS]]
-    for column in ["piece", "piece_length", "margin", "margin3", "margin4"]:
-        table[column] = pd.to_numeric(table[column], errors="coerce")
+    for column in ["piece", "piece_length", "margin", "margin3", "margin4", "weight"]:
+        if column in table:
+            table[column] = pd.to_numeric(table[column], errors="coerce")
     return table.dropna(subset=["session"])
 
 
@@ -188,7 +219,41 @@ def save_pieces(table):
     elif _sheet() is not None:
         _write("pieces", PIECE_COLUMNS, table)
     else:
-        table.to_csv("pieces.csv", index=False)
+        table.to_csv(_file("pieces.csv"), index=False)
+
+
+def load_margins():
+    """Results that survive only as a margin: who beat whom, by how many seconds, over what.
+
+    Older seasons often leave nothing else - the boats' times are gone and what is left is a
+    line in a notebook or a message. The fit reads these alongside the pieces (see
+    model.margin_rows), so a squad is ranked on one scale whichever way its racing was recorded.
+    """
+    if demo():
+        table = _demo_data("demo_margins", lambda: pd.DataFrame(columns=MARGIN_COLUMNS)).copy()
+    elif _sheet() is not None:
+        table = _read("margins", MARGIN_COLUMNS, "margins.csv")
+    elif os.path.exists(_file("margins.csv")):
+        table = pd.read_csv(_file("margins.csv"))
+    else:
+        table = pd.DataFrame(columns=MARGIN_COLUMNS)
+    for column in MARGIN_COLUMNS:
+        if column not in table:
+            table[column] = None
+    table = table[MARGIN_COLUMNS + [c for c in table.columns if c not in MARGIN_COLUMNS]]
+    for column in ["piece_length", "margin", "weight"]:
+        table[column] = pd.to_numeric(table[column], errors="coerce")
+    return table.dropna(subset=["winner", "loser", "margin"])
+
+
+def save_margins(table):
+    """Saves the whole margins table, so anything removed here is removed from the sheet too."""
+    if demo():
+        st.session_state["demo_margins"] = table.copy()
+    elif _sheet() is not None:
+        _write("margins", MARGIN_COLUMNS, table)
+    else:
+        table.to_csv(_file("margins.csv"), index=False)
 
 
 # ---- Small settings: the saved plan, pairs to race next --------------------------------
@@ -199,8 +264,8 @@ def load_json(name):
         settings = _read("settings", ["key", "value"])
         found = settings[settings["key"] == name]["value"] if not settings.empty else []
         return json.loads(found.iloc[0]) if len(found) else None
-    if os.path.exists(f"{name}.json"):
-        with open(f"{name}.json") as f:
+    if os.path.exists(_file(f"{name}.json")):
+        with open(_file(f"{name}.json")) as f:
             return json.load(f)
     return None
 
@@ -214,7 +279,7 @@ def save_json(name, value):
         settings = pd.concat([settings, pd.DataFrame([{"key": name, "value": json.dumps(value)}])])
         _write("settings", ["key", "value"], settings)
     else:
-        with open(f"{name}.json", "w") as f:
+        with open(_file(f"{name}.json"), "w") as f:
             json.dump(value, f, indent=1)
 
 
@@ -286,7 +351,12 @@ def is_admin():
 def require_password():
     """Each squad signs in with its own password and only ever sees its own squad.
     The admin password (yours) can switch between squads. With no passwords set
-    (the public demo, or local files on your Mac) the app is open."""
+    (the public demo, or local files on your Mac) the app is open. So is a run pointed at a
+    folder with SEAT_RACE_DATA: whoever started it already has the files in front of them, and
+    the passwords are there to keep one squad out of another squad's tabs in the shared sheet."""
+    if data_folder():
+        st.session_state.admin = True
+        return
     squads, admin, single = _squads(), _setting("admin_password"), _setting("password")
     if not (squads or admin or single):
         st.session_state.admin = True                    # open app (demo, or your Mac without passwords)

@@ -10,7 +10,8 @@ import streamlit as st
 from model import (BOATS, TECH_SPREAD, fit_learning, load_results, opposing_pieces,
                    short_name, to_seconds)
 from session_design import check_entry, crew_order, design_session
-from storage import load_json, load_pieces, load_squad, require_password, save_json
+from storage import (load_json, load_margins, load_pieces, load_squad, require_password,
+                     save_json)
 
 require_password()
 
@@ -41,11 +42,13 @@ split = dict(zip(squad["name"], squad["best_2k"].apply(to_seconds) / 4))
 # ability = how quick someone is on the water, in s/500 for one rower (bigger = faster).
 # Before any results it's just the erg; the learning model adds each athlete's boat-moving score.
 recorded = load_pieces()
-learned = fit_learning(recorded, squad) if not recorded.empty else None
-# head-to-heads are still read from consecutive single-swap pieces, for "have these two raced?"
+remembered = load_margins()
+learned = (fit_learning(recorded, squad, margins=remembered)
+           if not (recorded.empty and remembered.empty) else None)
+# "have these two raced?" is answered by head-to-heads from consecutive single-swap pieces, and
+# by the older results that are remembered only as a margin - both are a race between two named
+# athletes, which is what the planner needs to know.
 results = load_results()
-if not results.empty:
-    results = results[results["source"] == "pieces"] if "source" in results else results
 erg_weight = learned["erg_weight"] if learned else 1.0
 boat_moving = dict(zip(learned["scores"]["athlete"], learned["scores"]["boat_moving"])) if learned else {}
 unsure = dict(zip(learned["scores"]["athlete"], learned["scores"]["plus_minus"])) if learned else {}
@@ -104,10 +107,17 @@ for side in "SB":
     ordered = sorted([n for n in split if squad.set_index("name").loc[n, "side"] == side],
                      key=lambda n: ability[n], reverse=True)
     side_rank.update({n: i + 1 for i, n in enumerate(ordered)})
-coach_rank = dict(zip(squad["name"], squad["coach_rank"])) if "coach_rank" in squad else {}
+# Only the athletes a coach has actually ranked. A blank coach_rank is a number nobody has
+# given yet, not a rank of nought: left in it arrives here as NaN, and NaN spreads through
+# every swap score until the planner is choosing between probabilities that are all NaN.
+coach_rank = {name: float(rank) for name, rank in zip(squad["name"], squad.get("coach_rank", []))
+              if pd.notna(rank)}
 
 def cut_distance(n):
-    """How close someone is to the selection cut (0 = right on it)."""
+    """How close someone is to the selection cut (0 = right on it).
+
+    A coach's own ranking counts for half, where there is one; where there isn't, the order the
+    results put them in counts for all of it."""
     blended = (side_rank[n] + coach_rank.get(n, side_rank[n])) / 2
     return abs(blended - (per_side_cut + 0.5))
 

@@ -1,4 +1,5 @@
 # Real athlete data: never commit these (see CLAUDE.md)
+private/
 squad.csv
 pieces.csv
 seat_races.csv

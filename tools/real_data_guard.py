@@ -15,6 +15,11 @@ Both ask the same question of the same list, which is why the list lives here
 once instead of in each hook. The check only ever looks at file *names*, never
 at what is inside them: one of the files it guards is a live Google key.
 
+The list holds three kinds of entry: a bare name like "squad.csv", caught
+wherever in the tree it sits; a path like ".streamlit/secrets.toml", which must
+match from the repository root; and a folder like "private/", which catches
+every file beneath it, however deep.
+
 Run it by hand to check what is staged right now:
 
     python3 tools/real_data_guard.py --pre-commit
@@ -25,9 +30,11 @@ import re
 import subprocess
 import sys
 
-# The club's own data. Files are matched by name wherever they sit in the tree;
-# paths (anything with a "/") must match from the repository root.
+# The club's own data. A bare name is matched wherever it sits in the tree; a
+# path must match from the repository root; a name ending in "/" is a folder,
+# and everything inside it is protected however deep it sits.
 PROTECTED = [
+    "private/",           # imported history: real runs, margins and names
     "squad.csv",          # real names, ergs and weights
     "pieces.csv",         # real recorded pieces
     "seat_races.csv",     # the older results file
@@ -37,9 +44,18 @@ PROTECTED = [
 
 
 def is_protected(path):
-    """Is this path one of the files that must never be committed?"""
+    """Is this path one of the files that must never be committed?
+
+    Windows-style backslashes are turned into "/" first, so a path git reports
+    one way and a hook reports the other are judged the same."""
+    path = path.replace("\\", "/")
     for name in PROTECTED:
-        if "/" in name:
+        if name.endswith("/"):
+            # A whole folder: "private/history/men_runs.csv" starts with it, and
+            # so does the folder itself if git ever names it on its own.
+            if path == name.rstrip("/") or path.startswith(name):
+                return True
+        elif "/" in name:
             if path == name:
                 return True
         elif path.split("/")[-1] == name:
