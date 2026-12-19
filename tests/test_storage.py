@@ -13,6 +13,7 @@ Nothing here touches real athlete data either - the made-up rows use "Athlete NN
 import os
 import sys
 
+import numpy as np
 import pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -234,6 +235,37 @@ def test_an_old_csv_loads_too():
     assert len(pieces) == len(OLD_ROWS)
     assert pieces["margin4"].isna().all()
     say("an old nine-column pieces.csv loads as thirteen columns too")
+
+
+def test_the_demo_season_is_dated_and_ends_with_a_multi_boat_session():
+    """The public demo's pretend season: every session dated a week apart, so recency fading
+    has something to work on, and a four-boat session in it, so the multi-boat features have
+    something to show. The file itself keeps its undated "Sim n" names for the other tests."""
+    from model import fit_learning
+    from recency import recency_weights, session_date
+
+    pieces = storage.demo_pieces()
+    raw = pd.read_csv("sim_pieces.csv")
+    assert len(pieces) == len(raw) and (pieces["piece"].values == raw["piece"].values).all()
+    sessions = list(dict.fromkeys(pieces["session"]))
+    dates = [session_date(name) for name in sessions]
+    assert None not in dates, sessions
+    assert all((later - earlier).days == 7 for earlier, later in zip(dates, dates[1:]))
+    assert all(name.endswith(old) for name, old in zip(sessions, dict.fromkeys(raw["session"])))
+
+    multi = pieces[pieces["boat3"].notna() & pieces["boat4"].notna()]
+    assert not multi.empty and multi["session"].nunique() == 1
+    assert multi["session"].iloc[0] == sessions[-1], "the multi-boat session should be the newest"
+
+    weights = recency_weights(sessions, 28)
+    assert weights[sessions[-1]] == 1.0 and weights[sessions[0]] < 0.5
+    squad = pd.read_csv("sample_squad.csv")
+    faded = fit_learning(pieces, squad, half_life=28)
+    plain = fit_learning(pieces, squad, half_life=None)
+    assert faded["results_used"] == plain["results_used"] == 6 * 6 + 8 * 3
+    assert not np.allclose(faded["scores"]["boat_moving"], plain["scores"]["boat_moving"])
+    say(f"{sessions[0]} to {sessions[-1]}; the first counts {weights[sessions[0]]:.2f} at a 28-day "
+        f"half-life; {len(multi)} four-boat runs")
 
 
 # ---- Running them --------------------------------------------------------------------------
