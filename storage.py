@@ -15,8 +15,12 @@ import os
 import pandas as pd
 import streamlit as st
 
+# A piece can have 2, 3 or 4 boats. Boat 1 is the reference: "margin" is Boat 2's gap to it,
+# "margin3" and "margin4" are Boat 3's and Boat 4's, all positive when Boat 1 is ahead.
+# Pieces saved before 3- and 4-boat pieces existed leave the extra columns blank.
 PIECE_COLUMNS = ["session", "piece", "boat_class", "piece_length", "boat1", "boat2",
                  "margin", "lane1", "conditions"]
+PIECE_COLUMNS += ["boat3", "boat4", "margin3", "margin4"]
 SQUAD_COLUMNS = ["name", "side", "best_2k", "coach_rank"]
 
 
@@ -73,9 +77,23 @@ def current_squad():
 
 
 # ---- Reading and writing tabs --------------------------------------------------------
+def _make_room(tab, rows, columns):
+    """Grow the tab if the table has outgrown it.
+
+    A tab is created only as wide as the columns it was created with, so a 'pieces' tab
+    written before 3- and 4-boat pieces existed is nine columns wide. Sheets refuses a write
+    that runs off the edge of the grid, so the first save of a thirteen-column table into
+    that tab would fail and nothing would be saved. Widen it first. This only ever grows the
+    grid: shrinking it would throw away rows.
+    """
+    if rows > tab.row_count or columns > tab.col_count:
+        tab.resize(rows=max(rows, tab.row_count), cols=max(columns, tab.col_count))
+
+
 def _write_tab(tab, table):
-    tab.clear()
     rows = [list(table.columns)] + table.astype(object).where(table.notna(), "").values.tolist()
+    _make_room(tab, len(rows), len(table.columns))
+    tab.clear()
     tab.update(rows, value_input_option="RAW")        # RAW stops Sheets turning 6:31.8 into a time
 
 
@@ -150,10 +168,15 @@ def load_pieces():
         table = pd.read_csv("pieces.csv")
     else:
         table = pd.DataFrame(columns=PIECE_COLUMNS)
+    # A sheet or CSV written before 3- and 4-boat pieces existed has none of the extra
+    # columns, and one written by hand may have them in another order. Fill in whatever is
+    # missing and put them back in the documented order, so what gets saved is consistent
+    # however it arrived. Anything else in the table is kept, at the end.
     for column in PIECE_COLUMNS:
         if column not in table:
             table[column] = None
-    for column in ["piece", "piece_length", "margin"]:
+    table = table[PIECE_COLUMNS + [c for c in table.columns if c not in PIECE_COLUMNS]]
+    for column in ["piece", "piece_length", "margin", "margin3", "margin4"]:
         table[column] = pd.to_numeric(table[column], errors="coerce")
     return table.dropna(subset=["session"])
 

@@ -1,7 +1,7 @@
 import pandas as pd
 import streamlit as st
-from model import fit_learning, load_results, on_water_order, to_seconds
-from storage import load_squad, save_squad
+from model import fit_learning, on_water_order, to_seconds
+from storage import load_pieces, load_squad, save_squad
 
 st.title("Squad")
 st.caption("Who's in the squad, their side and their best 2k. Nobody types a technique score: "
@@ -46,10 +46,8 @@ if st.button("Save squad", type="primary"):
 
 # ---- On-water order ------------------------------------------------------------
 st.subheader("Order on the water")
-results = load_results()
-if not results.empty and "source" in results:
-    results = results[results["source"] == "pieces"]
-learned = fit_learning(results, squad) if not results.empty else None
+pieces = load_pieces()
+learned = fit_learning(pieces, squad) if not pieces.empty else None
 st.write("Erg speed plus what seat racing has shown so far." if learned else
          "No seat racing yet, so this is the erg order. It updates as results come in.")
 order = on_water_order(squad, learned)
@@ -60,4 +58,4 @@ for col, side, label in [(col_s, "S", "Stroke side"), (col_b, "B", "Bow side")]:
         side_order = order[order["side"] == side].reset_index(drop=True)
         side_order.index += 1
         st.dataframe(side_order[["name", "best_2k", "boat_moving", "races"]].round(2).rename(
-            columns={"boat_moving": "boat-moving"}))
+            columns={"boat_moving": "boat-moving", "races": "pieces"}))

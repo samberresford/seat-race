@@ -10,11 +10,12 @@ st.markdown(
     "1. **Squad:** add athletes with their side and best 2k.\n"
     "2. **Plan:** pick who's racing and the strokes. The app builds even crews and chooses the swaps "
     "a coach would want, in an order nobody can predict. Save the plan.\n"
-    "3. **Enter Piece:** on the launch, type each piece's margin (or both boats' times). "
-    "The app spots every swap.\n"
+    "3. **Enter Piece:** on the launch, type each piece's margin (or every boat's time). "
+    "Two, three or four boats; every piece is used, whoever moved.\n"
     "4. **Selection:** who's in, how sure the evidence is, and which pieces would settle the rest. "
     "Send those back to the plan.\n"
-    "5. **Results** and **Learning:** every head-to-head, and what the app has learned: how much ergs "
+    "5. **Results** and **Learning:** every head-to-head between two athletes, and what the app has "
+    "learned from all the pieces together: how much ergs "
     "explain, each athlete's boat-moving score, and each stroke's effect."
 )
 
