@@ -13,6 +13,7 @@ made-up squad and pretend season, kept only in their browser tab, so nobody can 
 import hmac
 import json
 import os
+from datetime import date, timedelta
 
 import pandas as pd
 import streamlit as st
@@ -190,10 +191,30 @@ def save_squad(table):
         table.to_csv(_local_squad_file(), index=False)
 
 
+# The day the demo's pretend season starts; its sessions are a week apart from here.
+DEMO_FIRST_SESSION = date(2026, 1, 10)
+
+
+def demo_pieces():
+    """The pretend season the public demo starts from, with a date on every session.
+
+    sim_pieces.csv calls its sessions "Sim 1" to "Sim 7" with no date, and the tests rely on
+    that. But recency fading reads a session's date from its name, so without one the demo could
+    never show it. Here each session gets a Saturday, a week apart in the order they were made:
+    "2026-01-10 Sim 1" to "2026-02-21 Sim 7". Sim 7 is the multi-boat one - four 4s rotating
+    half of each crew every run - so the newest racing in the demo is a multi-boat session."""
+    if not os.path.exists("sim_pieces.csv"):
+        return pd.DataFrame(columns=PIECE_COLUMNS)
+    pieces = pd.read_csv("sim_pieces.csv")
+    order = {name: week for week, name in enumerate(dict.fromkeys(pieces["session"].astype(str)))}
+    pieces["session"] = [f"{DEMO_FIRST_SESSION + timedelta(weeks=order[str(name)])} {name}"
+                         for name in pieces["session"]]
+    return pieces
+
+
 def load_pieces():
     if demo():
-        start = lambda: pd.read_csv("sim_pieces.csv") if os.path.exists("sim_pieces.csv") else pd.DataFrame(columns=PIECE_COLUMNS)
-        table = _demo_data("demo_pieces", start).copy()
+        table = _demo_data("demo_pieces", demo_pieces).copy()
     elif _sheet() is not None:
         table = _read("pieces", PIECE_COLUMNS, "pieces.csv")
     elif os.path.exists(_file("pieces.csv")):
