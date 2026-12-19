@@ -2,6 +2,7 @@
 
 A Streamlit app that works out how fast each rower is from seat-racing margins.
 `model.py` holds the maths (`recency.py` the date weighting, `backtest.py` the half-life test), `session_design.py` the planning of a multi-boat session,
+`gps.py` finding and timing pieces in a phone's GPS track,
 `storage.py` the CSV/Sheets layer, `pages/` the screens, `tools/` the odd jobs.
 
 ## Real athlete data never goes on GitHub
@@ -15,6 +16,10 @@ The club's own data lives in files that are gitignored and must stay untracked:
 - `gsheets_key.json` — a live Google service-account key. Never read it, move it,
   print it or commit it.
 - `.streamlit/secrets.toml` — squad passwords
+- GPS tracks — any `.gpx` or `.fit` file, and GPS CSVs (named by date like GPSLogger's
+  `20260110.csv`, or with "gps" in the name). A track says where real people were. The GPS
+  pieces page only ever holds uploads in memory and never writes them to disk; keep it that
+  way, and make test tracks in code (see `tests/test_gps.py`).
 
 Everything tracked here runs on the fakes instead: `sample_squad.csv` and
 `sim_pieces.csv`, whose athletes are called "Athlete 01"…"Athlete 16". New
@@ -48,7 +53,7 @@ That is how the club's own imported history is looked at, so point it at a folde
 pytest tests -q
 ```
 
-Sixty-one checks. Eleven in `tests/test_model.py` that the fit recovers scores
+Seventy-two checks. Eleven in `tests/test_model.py` that the fit recovers scores
 it was given, agrees with the old single-swap model, puts fours and eights on
 one scale, estimates its own noise, and reads a result remembered only as a
 margin as exactly the race it came from; six in `tests/test_storage.py` on
@@ -63,7 +68,10 @@ and that favouring a pair in the designer helps it; fourteen in
 `tests/test_recency.py` that old results fade by the half-life (never to nothing),
 that fading doesn't distort the noise estimate, and that a short half-life tracks
 improving athletes while a long one is steadier when nobody changes, and that
-the half-life comparison names one best and says which others can't be told apart. Each file also
+the half-life comparison names one best and says which others can't be told apart; eleven
+in `tests/test_gps.py` on made-up tracks that GPX and CSV read alike, that the three pieces
+are found with the right durations and splits, that unsure points are dropped, that gates
+time the same water whatever the start, and that the guard refuses GPS tracks. Each file also
 runs on its own as a script. Fix a failure before committing —
 a wrong score here sends the wrong person to the bank.
 
