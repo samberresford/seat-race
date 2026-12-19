@@ -48,7 +48,7 @@ That is how the club's own imported history is looked at, so point it at a folde
 pytest tests -q
 ```
 
-Sixty checks. Eleven in `tests/test_model.py` that the fit recovers scores
+Sixty-one checks. Eleven in `tests/test_model.py` that the fit recovers scores
 it was given, agrees with the old single-swap model, puts fours and eights on
 one scale, estimates its own noise, and reads a result remembered only as a
 margin as exactly the race it came from; six in `tests/test_storage.py` on
@@ -59,10 +59,11 @@ athlete at a time, and that a seed always gives the same session; seven in
 doubtful ones, and never wipes a 2k somebody typed in by hand; thirteen in
 `tests/test_uncertainty.py` that "the chance A is quicker than B" matches a
 simulation, that the "more pieces needed" promise really gets a pair to 90% sure,
-and that favouring a pair in the designer helps it; thirteen in
+and that favouring a pair in the designer helps it; fourteen in
 `tests/test_recency.py` that old results fade by the half-life (never to nothing),
 that fading doesn't distort the noise estimate, and that a short half-life tracks
-improving athletes while a long one is steadier when nobody changes. Each file also
+improving athletes while a long one is steadier when nobody changes, and that
+the half-life comparison names one best and says which others can't be told apart. Each file also
 runs on its own as a script. Fix a failure before committing —
 a wrong score here sends the wrong person to the bank.
 

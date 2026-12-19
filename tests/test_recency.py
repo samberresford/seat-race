@@ -21,7 +21,7 @@ sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 
 import recency                                                            # noqa: E402
-from backtest import backtest_half_life                                   # noqa: E402
+from backtest import backtest_half_life, compare_half_lives                                   # noqa: E402
 from model import fit_learning, margin_results                            # noqa: E402
 from recency import MIN_RECENCY_WEIGHT, recency_weights, session_date     # noqa: E402
 from simulate_season import NOISE, drifting_season, hidden_scores         # noqa: E402
@@ -212,6 +212,18 @@ def test_a_long_half_life_is_steadier_when_nobody_changes():
     short, long_ = average_miss(season_list, 7), average_miss(season_list, 112)
     assert long_ < short, (short, long_)
     say(f"nobody changes: typical miss {short:.3f} s with a 7-day half-life v {long_:.3f} s with 112 days")
+
+
+def test_the_comparison_table_names_a_best_and_says_who_can_be_told_apart():
+    season_list = seasons(gain=0.1, improvers=4, seeds=[2])
+    table = compare_half_lives(season_list[0], base_squad(), half_lives=(14, 56, None))
+    assert len(table) == 3 and table["best"].sum() == 1
+    best = table[table["best"]].iloc[0]
+    assert best["behind_best"] == 0 and not best["distinguishable"]
+    assert (table["sessions"] == table["sessions"].iloc[0]).all(), "same sessions for every half-life"
+    assert table["rmse"].min() == best["rmse"]
+    say("half-lives: " + ", ".join(f"{'none' if pd.isna(h) else h}: {r:.3f}"
+                                   for h, r in zip(table["half_life"], table["rmse"])))
 
 
 # ---- Running them --------------------------------------------------------------------------

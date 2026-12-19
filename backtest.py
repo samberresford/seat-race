@@ -105,3 +105,35 @@ def _session_miss(blocks, split, learned):
     fitted, *_ = np.linalg.lstsq(offsets, left, rcond=None)
     left = left - offsets @ fitted
     return float(left @ left), len(left) - int(np.linalg.matrix_rank(offsets))
+
+
+def compare_half_lives(pieces, squad, margins=None, half_lives=(7, 14, 28, 56, 112, None)):
+    """Backtest several half-lives on the same sessions and say which can be told apart.
+
+    One row per half-life (None = no fading): `rmse` is the typical miss per margin in seconds,
+    and `behind_best` is how much worse its mean squared miss is than the best one's, taken
+    session by session. Because every half-life is scored on the same sessions, comparing them
+    session by session cancels how hard each session was; `behind_se` is the wobble of that
+    difference across sessions. A half-life whose gap is under two of those wobbles is NOT
+    reliably worse than the best - `distinguishable` is False - which is the honest reading when
+    there are only a handful of sessions to judge by.
+    """
+    runs = {h: backtest_half_life(pieces, squad, margins, half_life=h) for h in half_lives}
+    per = {h: r["sessions"].set_index("session") for h, r in runs.items() if r["scored"]}
+    if not per:
+        return pd.DataFrame(columns=["half_life", "rmse", "sessions", "behind_best", "behind_se",
+                                     "distinguishable", "best"])
+    mse = {h: (t["rmse"] ** 2) for h, t in per.items()}
+    best = min(per, key=lambda h: runs[h]["rmse"])
+    rows = []
+    for h in half_lives:
+        if h not in per:
+            continue
+        diff = (mse[h] - mse[best]).dropna()
+        se = float(diff.std(ddof=1) / np.sqrt(len(diff))) if len(diff) > 1 else float("nan")
+        mean = float(diff.mean())
+        rows.append({"half_life": h, "rmse": runs[h]["rmse"], "sessions": runs[h]["scored"],
+                     "behind_best": mean, "behind_se": se,
+                     "distinguishable": bool(h != best and not np.isnan(se) and mean > 2 * se),
+                     "best": h == best})
+    return pd.DataFrame(rows)
