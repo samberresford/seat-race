@@ -211,6 +211,137 @@ def _whitener(size):
     return vectors @ np.diag(values ** -0.5) @ vectors.T
 
 
+def design(blocks, split, tech_spread=TECH_SPREAD, stroke_spread=1.0):
+    """Turn measurement rows into the left-hand side of the equations the fit solves.
+
+    `blocks` is what piece_rows returns - measurement rows grouped by piece - and `split` maps
+    each name to their 2k split in seconds per 500 m. What comes back is the whitened design
+    matrix X, a note of which column means what, and how tightly the prior holds each column.
+    Not one measured margin goes into any of it.
+
+    That is worth saying out loud, because a whole feature rests on it. The uncertainty the fit
+    reports is read off cov = inv(X.T X / noise^2 + P), and neither X nor P contains a margin.
+    So the error bars a session WILL leave behind can be worked out before anyone pushes off the
+    pontoon: that is what schedule_covariance below, and the session designer on the Plan page,
+    are for. Keeping the matrix in one function is what stops the planner and the fit drifting
+    apart - a planner with its own copy of this would quietly start scoring a different model.
+    """
+    rows = [row for block in blocks for row in block]
+
+    # everyone who rowed, and everyone we can separate a stroke effect for: that needs an athlete
+    # seen both stroking and not stroking, otherwise their stroking and their boat-moving score
+    # are the same column twice and only the priors would tell them apart
+    names, stroked, sat_elsewhere = set(), set(), set()
+    for row in rows:
+        for boat in (row["crew1"], row["crew_other"]):
+            names.update(boat)
+            stroked.add(boat[0])
+            sat_elsewhere.update(boat[1:])
+    names = sorted(names)
+    strokes = sorted(stroked & sat_elsewhere)
+    offsets = sorted({row["offset_key"] for row in rows})
+
+    at = {name: 1 + i for i, name in enumerate(names)}                 # column 0 is the erg weight
+    stroke_at = {name: 1 + len(names) + i for i, name in enumerate(strokes)}
+    offset_at = {key: 1 + len(names) + len(strokes) + i for i, key in enumerate(offsets)}
+    width = 1 + len(names) + len(strokes) + len(offsets)
+
+    X = np.zeros((len(rows), width))
+    for i, row in enumerate(rows):
+        per_seat = 1.0 / row["seats"]
+        for sign, boat in ((1.0, row["crew1"]), (-1.0, row["crew_other"])):
+            for name in boat:
+                X[i, at[name]] += sign * per_seat
+                X[i, 0] += sign * -split[name] * per_seat     # ability = erg_weight x (-split) + ...
+            if boat[0] in stroke_at:
+                X[i, stroke_at[boat[0]]] += sign * per_seat
+        X[i, offset_at[row["offset_key"]]] = 1.0
+
+    # Whiten each piece's block, and put every row on the same footing. A margin's noise is
+    # about the same number of seconds whatever the piece length, so measured over 500 m a short
+    # piece is noisier: scaling the row by length/500 fixes that, and leaves every row with the
+    # same noise, which is the single number `noise` the caller supplies (in seconds on one
+    # measured margin). The same scaling has to be applied to the margins, which is why the
+    # scale matrices come back with everything else.
+    scales, start = [], 0
+    for block in blocks:
+        stop = start + len(block)
+        scale = (block[0]["piece_length"] / 500) * _whitener(len(block))
+        X[start:stop] = scale @ X[start:stop]
+        scales.append(scale)
+        start = stop
+
+    # the priors: trust the ergs to start with, and assume nobody moves a boat better or worse
+    # than their erg until the pieces show otherwise. The offsets get no prior at all (a
+    # precision of 0): they are nuisances we have to fit, not beliefs about anybody, and the
+    # smallest pull towards 0 would leak a little lane bias back into the athletes' scores.
+    # The fit is still safe without one, because each offset covers its own pieces and no other
+    # column can stand in for it.
+    precision = np.concatenate(([1 / 0.5 ** 2],
+                               np.full(len(names), 1 / tech_spread ** 2),
+                               np.full(len(strokes), 1 / stroke_spread ** 2),
+                               np.zeros(len(offsets))))
+    prior_mean = np.zeros(width)
+    prior_mean[0] = 1.0
+
+    return {"X": X, "rows": rows, "scales": scales, "names": names, "strokes": strokes,
+            "offsets": offsets, "at": at, "stroke_at": stroke_at, "offset_at": offset_at,
+            "precision": precision, "prior_mean": prior_mean}
+
+
+def schedule_covariance(schedule, squad, boat_class, piece_length, noise=0.5,
+                        tech_spread=TECH_SPREAD, stroke_spread=1.0, session="Planned"):
+    """How well a session would pin everybody down, worked out before it is rowed.
+
+    `schedule` is a list of runs; each run is a list of crews, stroke to bow, boat by boat, so
+    crew number 1 sits in Boat 1. It gives back (cov, at): the covariance of every score the fit
+    would produce, and which row and column of it belongs to which athlete. The number a coach
+    cares about comes straight out of it -
+
+        var(score_a - score_b) = cov[a, a] + cov[b, b] - 2 cov[a, b]
+
+    - because the uncertainty on "is A quicker than B?" is the uncertainty on the difference,
+    not on the two scores separately: whatever both scores get wrong together cancels.
+
+    Why this works with no margins at all: cov = inv(X.T X / noise^2 + P), and the margins only
+    ever enter through y, which is nowhere in that expression. A schedule fixes who is in which
+    boat in which run; that fixes X; and X fixes the error bars. The margins decide WHERE each
+    score lands, the schedule alone decides HOW WELL it can be known. So a session can be chosen
+    for the answers it will give before a blade is wet.
+
+    Each boat keeps its hull and its cox for the whole session, so each boat number gets exactly
+    one free offset with no prior on it - the same nuisance number fit_learning gives a boat in a
+    real session, soaking up its lane, its cox's weight and its rigging.
+    """
+    split = dict(zip(squad["name"], squad["best_2k"].apply(to_seconds) / 4))
+    rows = []
+    for number, run in enumerate(schedule, start=1):
+        row = {"session": session, "piece": number, "boat_class": boat_class,
+               "piece_length": float(piece_length)}
+        for j, boat in enumerate(run, start=1):
+            row[BOAT_CELLS[j - 1]] = "|".join(boat)
+            if j > 1:
+                # piece_rows only counts a boat that has a margin against Boat 1, so each one
+                # needs a number here. Which number is neither known nor needed: see above.
+                row[MARGIN_CELLS[j - 1]] = 0.0
+        rows.append(row)
+    blocks = piece_rows(pd.DataFrame(rows), split)
+    built = design(blocks, split, tech_spread, stroke_spread)
+    # Every athlete in the schedule must have ended up with a column, or the covariance that
+    # comes back is quietly about a different session than the one asked about. piece_rows drops
+    # a boat whose names it doesn't recognise, so a crew given in the wrong shape, or a name not
+    # in the squad, would otherwise sail through and give confident nonsense.
+    planned = {name for run in schedule for boat in run for name in boat}
+    missing = sorted(planned - set(built["at"]))
+    if missing or len(blocks) != len(schedule):
+        raise ValueError(f"the schedule didn't turn into usable pieces: {len(blocks)} of "
+                         f"{len(schedule)} runs read, {len(missing)} athletes with no column"
+                         + (f" (first: {missing[0]})" if missing else ""))
+    X = built["X"]
+    cov = np.linalg.inv(X.T @ X / noise ** 2 + np.diag(built["precision"]))
+    return cov, built["at"]
+
+
 def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, noise=0.5):
     """Learn from every recorded piece how much each athlete moves a boat beyond their erg,
     and how much each stroke lifts a crew.
@@ -236,61 +367,18 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
     if not rows:
         return None
 
-    # everyone who rowed, and everyone we can separate a stroke effect for: that needs an athlete
-    # seen both stroking and not stroking, otherwise their stroking and their boat-moving score
-    # are the same column twice and only the priors would tell them apart
-    names, stroked, sat_elsewhere = set(), set(), set()
-    for row in rows:
-        for boat in (row["crew1"], row["crew_other"]):
-            names.update(boat)
-            stroked.add(boat[0])
-            sat_elsewhere.update(boat[1:])
-    names = sorted(names)
-    strokes = sorted(stroked & sat_elsewhere)
-    offsets = sorted({row["offset_key"] for row in rows})
+    # the equations themselves (matrix, columns and priors) come from design(), which knows
+    # nothing about the margins; all that is left to do here is the right-hand side
+    built = design(blocks, split, tech_spread, stroke_spread)
+    X, names, strokes, offsets = built["X"], built["names"], built["strokes"], built["offsets"]
+    precision, prior_mean = built["precision"], built["prior_mean"]
 
-    at = {name: 1 + i for i, name in enumerate(names)}                 # column 0 is the erg weight
-    stroke_at = {name: 1 + len(names) + i for i, name in enumerate(strokes)}
-    offset_at = {key: 1 + len(names) + len(strokes) + i for i, key in enumerate(offsets)}
-    width = 1 + len(names) + len(strokes) + len(offsets)
-
-    X = np.zeros((len(rows), width))
-    y = np.zeros(len(rows))
-    for i, row in enumerate(rows):
-        per_seat = 1.0 / row["seats"]
-        for sign, boat in ((1.0, row["crew1"]), (-1.0, row["crew_other"])):
-            for name in boat:
-                X[i, at[name]] += sign * per_seat
-                X[i, 0] += sign * -split[name] * per_seat     # ability = erg_weight x (-split) + ...
-            if boat[0] in stroke_at:
-                X[i, stroke_at[boat[0]]] += sign * per_seat
-        X[i, offset_at[row["offset_key"]]] = 1.0
-        y[i] = row["margin"] * 500 / row["piece_length"]
-
-    # Whiten each piece's block, and put every row on the same footing. A margin's noise is
-    # about the same number of seconds whatever the piece length, so measured over 500 m a short
-    # piece is noisier: scaling the row by length/500 fixes that, and leaves every row with the
-    # same noise, which is the single number `noise` below (in seconds on one measured margin).
+    y = np.array([row["margin"] * 500 / row["piece_length"] for row in rows])
     start = 0
-    for block in blocks:
+    for block, scale in zip(blocks, built["scales"]):     # whiten the margins the same way as X
         stop = start + len(block)
-        scale = (block[0]["piece_length"] / 500) * _whitener(len(block))
-        X[start:stop] = scale @ X[start:stop]
         y[start:stop] = scale @ y[start:stop]
         start = stop
-
-    # the priors: trust the ergs to start with, and assume nobody moves a boat better or worse
-    # than their erg until the pieces show otherwise. The offsets get no prior at all (a
-    # precision of 0): they are nuisances we have to fit, not beliefs about anybody, and the
-    # smallest pull towards 0 would leak a little lane bias back into the athletes' scores.
-    # The fit is still safe without one, because each offset covers its own pieces and no other
-    # column can stand in for it.
-    precision = np.concatenate(([1 / 0.5 ** 2],
-                               np.full(len(names), 1 / tech_spread ** 2),
-                               np.full(len(strokes), 1 / stroke_spread ** 2),
-                               np.zeros(len(offsets))))
-    prior_mean = np.zeros(width)
-    prior_mean[0] = 1.0
 
     def solve(noise):
         A = X.T @ X / noise ** 2 + np.diag(precision)

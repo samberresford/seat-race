@@ -1,7 +1,8 @@
 # Working on this repo
 
 A Streamlit app that works out how fast each rower is from seat-racing margins.
-`model.py` holds the maths, `storage.py` the CSV/Sheets layer, `pages/` the screens.
+`model.py` holds the maths, `session_design.py` the planning of a multi-boat session,
+`storage.py` the CSV/Sheets layer, `pages/` the screens.
 
 ## Real athlete data never goes on GitHub
 
@@ -34,12 +35,16 @@ live key.
 ## Run the tests before every commit
 
 ```bash
-python tests/test_model.py
+pytest tests -q
 ```
 
-Eight checks that the fit recovers scores it was given, agrees with the old
-single-swap model, puts fours and eights on one scale, and estimates its own
-noise. They run under `pytest tests -q` too. Fix a failure before committing —
+Twenty-four checks. Eight in `tests/test_model.py` that the fit recovers scores
+it was given, agrees with the old single-swap model, puts fours and eights on
+one scale, and estimates its own noise; six in `tests/test_storage.py` on
+reading and writing the pieces table; ten in `tests/test_session_design.py` that
+every designed session is one a coach could row, that it beats swapping one
+athlete at a time, and that a seed always gives the same session. Each file also
+runs on its own as a script. Fix a failure before committing —
 a wrong score here sends the wrong person to the bank.
 
 ## Explain each change in plain English
