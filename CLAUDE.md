@@ -48,13 +48,15 @@ That is how the club's own imported history is looked at, so point it at a folde
 pytest tests -q
 ```
 
-Twenty-seven checks. Eleven in `tests/test_model.py` that the fit recovers scores
+Thirty-four checks. Eleven in `tests/test_model.py` that the fit recovers scores
 it was given, agrees with the old single-swap model, puts fours and eights on
 one scale, estimates its own noise, and reads a result remembered only as a
 margin as exactly the race it came from; six in `tests/test_storage.py` on
 reading and writing the pieces table; ten in `tests/test_session_design.py` that
 every designed session is one a coach could row, that it beats swapping one
-athlete at a time, and that a seed always gives the same session. Each file also
+athlete at a time, and that a seed always gives the same session; seven in
+`tests/test_import_history.py` that an import drops the void runs, halves the
+doubtful ones, and never wipes a 2k somebody typed in by hand. Each file also
 runs on its own as a script. Fix a failure before committing —
 a wrong score here sends the wrong person to the bank.
 

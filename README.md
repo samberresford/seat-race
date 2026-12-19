@@ -55,6 +55,13 @@ python tools/import_history.py             # old run and margin files -> the app
 SEAT_RACE_DATA=some/folder streamlit run app.py
 ```
 
+Old files rarely have anyone's erg in them. Add a `best_2k` column to the athlete file, or
+type the times into the `squad.csv` the import writes — re-running won't wipe them. With no
+2k anywhere, everyone gets the same placeholder, which makes the erg column of the fit
+exactly zero, so the ergs say nothing and the ranking is the racing alone; an athlete missing
+a 2k among real ones gets the squad average instead, which says nothing about them either
+way rather than claiming they are slow.
+
 Without any setup it runs on `sample_squad.csv`, a made-up squad, and saves to local files. The public demo starts from `demo_app.py` with `demo = true` in its secrets, which gives every visitor their own copy of the made-up data. The club version saves to a private Google Sheet: each squad signs in with its own password and only sees its own athletes and results, and nobody using the app can see the sheet itself. Real athlete data never goes on GitHub: the club's own files are gitignored, and `git config core.hooksPath .githooks` turns on a pre-commit hook that refuses a commit holding one of them.
 
 ## What I learned

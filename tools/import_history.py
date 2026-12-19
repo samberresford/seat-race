@@ -20,6 +20,11 @@ Before it writes anything it prints every name it found, which squad it found th
 each one was matched to the athlete list - because a name that quietly fails to match is an
 athlete who silently drops out of the rankings.
 
+Nobody's erg is in the old run and margin files. To use real 2k times, add a best_2k column to
+the athlete file (as "6:22.8"), or type them straight into a squad.csv this has already
+written - re-running will not wipe them. Without any, everyone gets the same placeholder,
+which makes the ergs say nothing at all.
+
     python3 tools/import_history.py                     # report, then write
     python3 tools/import_history.py --dry-run           # report only
     python3 tools/import_history.py --from DIR --to DIR
@@ -43,11 +48,14 @@ from model import to_seconds                                              # noqa
 
 DEFAULT_FOLDER = os.path.join("private", "history")
 
-# Nobody's erg is in the old files, so everyone is given the same 2k. That is not a guess about
-# anybody: with one split for the whole squad the erg column of the fit is exactly zero, so the
-# ergs say nothing at all and every difference the app reports comes from the racing. Drop real
-# 2ks into the squad file afterwards and the fit will start using them.
+# What everyone's 2k is when nobody's erg is in the old files. One split for the whole squad
+# makes the erg column of the fit exactly zero, so the ergs say nothing at all and every
+# difference the app reports comes from the racing. That is not a guess about anybody, which is
+# the point: a made-up number that differs between athletes would be.
 PLACEHOLDER_2K = "7:00.0"
+
+# Columns a coach fills in by hand, which an import must never quietly undo.
+KEPT_BY_HAND = ["best_2k", "coach_rank"]
 
 
 # ---- What each squad's files are, and what was raced -------------------------------------
@@ -247,7 +255,7 @@ def margins_to_results(margins, names, squad, settings):
 
 
 # ---- The report ------------------------------------------------------------------------------
-def report(squad, settings, names, pieces, skipped, results):
+def report(squad, settings, names, pieces, skipped, results, ergs, source):
     """Every name found, and how. Printed before anything is written, on purpose."""
     print(f"\n{'=' * 78}\n{settings['title']}  ({settings['athletes']})\n{'=' * 78}")
 
@@ -282,6 +290,20 @@ def report(squad, settings, names, pieces, skipped, results):
     print("\n  Sides, as the app will group them:")
     for side, who in sorted(sides.items()):
         print(f"    {side}: {len(who)}  ({', '.join(who)})")
+
+    where = {}
+    for name in names.raced():
+        where.setdefault(source[name], []).append(name)
+    print("\n  2k times:")
+    for place, who in sorted(where.items()):
+        if place == "placeholder":
+            print(f"    {len(who)} on the placeholder {PLACEHOLDER_2K}, the same for everyone, "
+                  "so the ergs say nothing")
+        elif place == "the squad average":
+            print(f"    {len(who)} with no 2k, given the squad average {ergs[who[0]]} so it "
+                  f"says nothing about them: {', '.join(who)}")
+        else:
+            print(f"    {len(who)} read from {place}")
 
     sessions = sorted({p["session"] for p in pieces} | {s[0] for s in skipped})
     print(f"\n  Pieces: {len(pieces)} from {len(sessions)} session(s), "
@@ -318,7 +340,78 @@ def read(folder, name):
     return pd.read_csv(path, dtype=str, keep_default_na=False)
 
 
-def one_squad(folder, squad, settings):
+def already_written(target, squad):
+    """What an earlier run of this already put in the app folder, if anything.
+
+    Re-importing rewrites that squad.csv, and a coach who typed their 2ks into it would lose
+    them. So it is read back first and anything filled in by hand is carried over.
+    """
+    path = os.path.join(target, "app", squad, "squad.csv")
+    if not os.path.exists(path):
+        return {}
+    old = pd.read_csv(path, dtype=str, keep_default_na=False)
+    if "name" not in old:
+        return {}
+    kept = {tidy(r["name"]): {column: str(r.get(column, "")).strip() for column in KEPT_BY_HAND}
+            for _, r in old.iterrows()}
+
+    # A squad.csv written by an earlier run with no real times has the placeholder in every
+    # row. Reading that back would turn our own stand-in into a "2k the coach typed", and then
+    # report it as one. If every 2k in the file is the placeholder, it is ours, not theirs.
+    times = {row["best_2k"] for row in kept.values() if row["best_2k"]}
+    if times == {PLACEHOLDER_2K}:
+        for row in kept.values():
+            row["best_2k"] = ""
+    return kept
+
+
+def best_2ks(athletes, kept, names, where):
+    """Everyone's 2k, and a line saying where each one came from.
+
+    Three places, in this order: a best_2k column in the athlete file, which is where a coach
+    would naturally type them; a squad.csv an earlier run already wrote, so hand-typed times
+    survive a re-import; and failing both, the placeholder.
+
+    Anyone still without one is given the AVERAGE of the squad's real times rather than the
+    placeholder. That matters. A placeholder among real 2ks is not a blank - it is a claim that
+    this athlete pulled 7:00, which would drag their estimate down for no reason. The average
+    is the one value that says nothing about them either way, and leaves their boat-moving
+    score to carry everything the racing knows.
+    """
+    from_file = {}
+    if "best_2k" in athletes:
+        for row in athletes.itertuples():
+            written = str(getattr(row, "best_2k", "")).strip()
+            if written:
+                from_file[tidy(row.name)] = written
+
+    found, source = {}, {}
+    for name in names.raced():
+        if name in from_file:
+            found[name], source[name] = from_file[name], where
+        elif kept.get(name, {}).get("best_2k"):
+            found[name], source[name] = kept[name]["best_2k"], "the squad.csv already written"
+
+    for name, written in found.items():
+        try:
+            to_seconds(written)
+        except (ValueError, AttributeError):
+            raise SystemExit(f"{name}'s 2k is written as {written!r}, which isn't a time. "
+                             f"Use minutes:seconds, like 6:22.8.")
+
+    missing = [name for name in names.raced() if name not in found]
+    if not found:                                  # no real times at all: the placeholder
+        for name in missing:
+            found[name], source[name] = PLACEHOLDER_2K, "placeholder"
+    elif missing:                                  # some real times: the average of them
+        average = sum(to_seconds(found[n]) for n in found) / len(found)
+        as_time = f"{int(average // 60)}:{average % 60:04.1f}"
+        for name in missing:
+            found[name], source[name] = as_time, "the squad average"
+    return found, source
+
+
+def one_squad(folder, target, squad, settings):
     athletes = read(folder, settings["athletes"])
     names = Names(athletes["name"].map(tidy))
     names.side_of = {tidy(r.name): settings["sides"].get(str(r.side).strip(), "")
@@ -331,15 +424,19 @@ def one_squad(folder, squad, settings):
     margins = read(folder, settings["margins"])
     results = margins_to_results(margins, names, squad, settings)
 
-    report(squad, settings, names, pieces, skipped, results)
+    kept = already_written(target, squad)
+    ergs, source = best_2ks(athletes, kept, names, settings["athletes"])
+
+    report(squad, settings, names, pieces, skipped, results, ergs, source)
 
     # Only the athletes who actually raced go into the squad file. Someone in the list who never
     # got in a boat has nothing to be ranked on, and putting them in would show a coach a row
     # that only ever says "no evidence".
     squad_table = pd.DataFrame([{"name": name,
                                  "side": names.side_of.get(name, ""),
-                                 "best_2k": PLACEHOLDER_2K,
-                                 "coach_rank": ""} for name in names.raced()])
+                                 "best_2k": ergs[name],
+                                 "coach_rank": kept.get(name, {}).get("coach_rank", "")}
+                                for name in names.raced()])
     return squad_table, pd.DataFrame(pieces), pd.DataFrame(results)
 
 
@@ -355,7 +452,7 @@ def main():
 
     everything = {}
     for squad, settings in SQUADS.items():
-        everything[squad] = one_squad(args.source, squad, settings)
+        everything[squad] = one_squad(args.source, target, squad, settings)
 
     print(f"\n{'=' * 78}")
     if args.dry_run:
@@ -381,9 +478,10 @@ def main():
     print("\nTo look at one squad's rankings, with no Google Sheet and nothing uploaded:\n")
     for squad in everything:
         print(f"    SEAT_RACE_DATA={os.path.join(target, 'app', squad)} streamlit run app.py")
-    print(f"\nEveryone is given a placeholder 2k of {PLACEHOLDER_2K}, the same for the whole "
-          "squad, so\nthe ergs say nothing and the rankings are the racing alone. Put real 2ks "
-          "in squad.csv\nto change that.")
+    print(f"\nTo use real 2k times, add a best_2k column to the athlete files (as \"6:22.8\") "
+          f"or type\nthem into the squad.csv files above - re-running this will not wipe them. "
+          f"Without any,\neveryone is on the placeholder {PLACEHOLDER_2K}, which makes the ergs "
+          "say nothing and leaves\nthe rankings to the racing alone.")
     return 0
 
 
