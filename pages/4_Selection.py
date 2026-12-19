@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 from model import BOATS, TECH_SPREAD, fit_learning, load_results, opposing_pieces, to_seconds
-from storage import load_pieces, load_squad, require_password, save_json
+from storage import load_margins, load_pieces, load_squad, require_password, save_json
 
 require_password()
 
@@ -20,10 +20,12 @@ side_of = dict(zip(squad["name"], squad["side"]))
 
 # the learning model reads every piece; the direct-race check below still needs head-to-heads
 recorded = load_pieces()
-learned = fit_learning(recorded, squad) if not recorded.empty else None
+remembered = load_margins()
+learned = (fit_learning(recorded, squad, margins=remembered)
+           if not (recorded.empty and remembered.empty) else None)
+# Both sources count as a direct race here: a result remembered only as a margin is still two
+# named athletes swapped against each other, which is exactly what this page asks about.
 results = load_results()
-if not results.empty and "source" in results:
-    results = results[results["source"] == "pieces"]
 
 # ---- Everyone's estimated speed on the water, with how sure we are ------------
 erg_weight = learned["erg_weight"] if learned else 1.0
@@ -78,7 +80,9 @@ clear = c3.slider("Clear direct margin (s/500)", 0.1, 1.0, 0.3, 0.1)
 per_side = BOATS[select_for] // 2
 
 if learned:
-    st.write(f"Based on {learned['results_used']} measured margins from {learned['pieces_used']} pieces. "
+    from_where = (f"{learned['pieces_used']} pieces and {learned['margins_used']} older results"
+                  if learned["margins_used"] else f"{learned['pieces_used']} pieces")
+    st.write(f"Based on {learned['results_used']} measured margins from {from_where}. "
              f"Ergs explain about {learned['erg_share']:.0%} of the differences on the water so far.")
 else:
     st.info("No seat racing results yet, so this is the erg order only. Every seat is undecided.")

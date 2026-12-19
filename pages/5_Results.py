@@ -5,9 +5,10 @@ import streamlit as st
 from model import load_results
 
 st.title("Results")
-st.caption("Head-to-heads only: two consecutive pieces, two boats, exactly one athlete swapped. "
-           "Pieces with three or four boats never make a head-to-head, so they don't appear here — "
-           "the Learning page fits those directly.")
+st.caption("Head-to-heads only: two consecutive pieces, two boats, exactly one athlete swapped — "
+           "plus any older result that was recorded as a margin and nothing else, which is a "
+           "head-to-head by definition. Pieces with three or four boats never make a head-to-head, "
+           "so they don't appear here; the Learning page fits those directly.")
 
 everything = load_results()
 if everything.empty:
