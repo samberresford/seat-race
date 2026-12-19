@@ -1,5 +1,6 @@
 import base64
 from itertools import combinations
+from html import escape
 
 from datetime import date
 
@@ -8,9 +9,23 @@ import pandas as pd
 import streamlit as st
 from model import (BOATS, TECH_SPREAD, fit_learning, load_results, opposing_pieces,
                    short_name, to_seconds)
+from session_design import check_entry, crew_order, design_session
 from storage import load_json, load_pieces, load_squad, require_password, save_json
 
 require_password()
+
+
+@st.cache_data(show_spinner="Trying thousands of sessions...")
+def design_cached(squad, stroke_side, bow_side, boats, boat_class, piece_length, runs, seed,
+                  candidates=2000):
+    """The session designer, remembered between reruns.
+
+    Streamlit re-runs the whole page on every click, and a 2,000 session search takes a second
+    or two, so without this a coach would wait again every time they touched anything. The
+    sides come in as tuples because the cache has to be able to tell one set of inputs from
+    another."""
+    return design_session(squad, list(stroke_side), list(bow_side), boats, boat_class,
+                          piece_length, runs=runs, seed=seed, candidates=candidates)
 
 st.title("Plan")
 st.caption("Plans the swaps a coach would want: close calls, unanswered questions and people who "
@@ -95,6 +110,115 @@ def cut_distance(n):
     """How close someone is to the selection cut (0 = right on it)."""
     blended = (side_rank[n] + coach_rank.get(n, side_rank[n])) / 2
     return abs(blended - (per_side_cut + 0.5))
+
+# ---- Multi-boat session ------------------------------------------------------
+# Sits above the two-boat planner on purpose: that planner stops the page when its own crew
+# numbers don't add up, and anything below the stop would vanish the moment a coach deselected
+# somebody. Every name here is prefixed mb_ so nothing leaks into the planner below.
+with st.expander("Multi-boat session: everyone racing, 2-4 boats", expanded=False):
+    st.caption("Puts the whole group on the water at once and rotates them, instead of swapping "
+               "one athlete at a time. It tries thousands of valid sessions and keeps the one "
+               "whose comparisons would come out tightest - which it can work out before anyone "
+               "pushes off, because the error bars depend on who races whom, not on the margins.")
+    mb_seats = BOATS[race_in]
+    mb_a, mb_b, mb_c = st.columns(3)
+    mb_boats = mb_a.number_input("Boats", 2, 4, 2, help="Each boat keeps its hull and cox all session.")
+    mb_runs = mb_b.number_input("Runs", 2, 20, 8, help="How many pieces the session is made of.")
+    mb_seed = mb_c.number_input("Seed", 1, 9999, 1, help="The same seed always gives the same session.")
+    mb_want = int(mb_boats) * (mb_seats // 2)
+
+    mb_names = {}
+    mb_s, mb_bs = st.columns(2)
+    for mb_col, mb_side, mb_label in [(mb_s, "S", "Stroke side"), (mb_bs, "B", "Bow side")]:
+        mb_options = sorted(squad[squad["side"] == mb_side]["name"], key=lambda n: side_rank[n])
+        mb_names[mb_side] = mb_col.multiselect(f"{mb_label} ({mb_want} needed)", mb_options,
+                                               default=mb_options[:mb_want], key=f"mb_{mb_side}")
+
+    mb_trouble = check_entry(mb_names["S"], mb_names["B"], int(mb_boats), mb_seats)
+    if mb_trouble:
+        st.warning(f"These athletes can't fill {int(mb_boats)} x {race_in}: {mb_trouble}. "
+                   "Everybody races every run and every boat takes half its crew from each side, "
+                   "so the numbers have to come out exactly.")
+    elif not st.toggle("Design the session", value=False, key="mb_on",
+                       help="Searches 2,000 line-ups; takes a second or two."):
+        st.info(f"Ready: {mb_want} a side in {int(mb_boats)} x {race_in} over {int(mb_runs)} runs. "
+                "Turn this on to design it.")
+    else:
+        mb_out = design_cached(squad, tuple(mb_names["S"]), tuple(mb_names["B"]), int(mb_boats),
+                               race_in, int(piece_m), int(mb_runs), int(mb_seed))
+
+        # ---- What the session would be worth -------------------------------------
+        # The headline is the average 95% range on a same-side comparison: how precisely the
+        # session would answer "which of these two is quicker?", the question a swap is for.
+        mb_gain = 100 * (1 - mb_out["mean_pm"] / mb_out["one_swap_median"])
+        mb_m1, mb_m2, mb_m3 = st.columns(3)
+        mb_m1.metric("Average ± per comparison", f"{mb_out['mean_pm']:.2f} s/500")
+        mb_m2.metric("One swap per run", f"{mb_out['one_swap_median']:.2f} s/500",
+                     f"{mb_gain:+.0f}% wider", delta_color="inverse")
+        mb_m3.metric("Comparisons covered",
+                     f"{len(mb_out['pairs']) - len(mb_out['unraced'])} of {len(mb_out['pairs'])}")
+        st.caption(
+            f"Both figures are 95% ranges in seconds per 500 m for one rower, averaged over every "
+            f"same-side pair. The comparison is the session the club runs now - one same-side swap "
+            f"between runs, same athletes, same boats, same number of runs - taken as the median of "
+            f"{mb_out['baselines']} random ones, because current practice isn't optimised "
+            f"(its luckiest was {mb_out['one_swap_best']:.2f}). Chosen from "
+            f"{mb_out['candidates']} valid sessions in {mb_out['seconds']:.1f} s.")
+        if mb_out["unraced"]:
+            st.warning(f"{len(mb_out['unraced'])} same-side pair(s) never meet in opposite boats, "
+                       "so this session can't compare them: "
+                       + ", ".join(f"{a} v {b}" for a, b in mb_out["unraced"][:6])
+                       + ". More runs, or more boats, would fix it.")
+
+        # ---- The run sheet -------------------------------------------------------
+        mb_rows = []
+        for mb_n, mb_run in enumerate(mb_out["schedule"], start=1):
+            mb_before = mb_out["schedule"][mb_n - 2] if mb_n > 1 else None
+            for mb_j, mb_boat in enumerate(mb_run, start=1):
+                mb_crew = crew_order(mb_boat)
+                mb_was = set(crew_order(mb_before[mb_j - 1])) if mb_before else set()
+                mb_rows.append({
+                    "Run": mb_n,
+                    "Boat": mb_j,
+                    "Crew (stroke → bow)": ", ".join(short_name(n) for n in mb_crew),
+                    "Joining": ", ".join(short_name(n) for n in mb_crew if n not in mb_was)
+                               if mb_before else "start crews",
+                })
+        mb_sheet = pd.DataFrame(mb_rows)
+        st.dataframe(mb_sheet, hide_index=True, width="stretch")
+        st.download_button("Download the session (CSV)", mb_sheet.to_csv(index=False),
+                           "multi_boat_session.csv", key="mb_csv")
+
+        with st.expander("Print-friendly view"):
+            # a plain table with no app furniture, for printing from the browser
+            mb_html = ["<table style='border-collapse:collapse;width:100%;font-size:13px'>",
+                       "<tr><th style='text-align:left;border-bottom:2px solid #333;padding:4px'>Run</th>"
+                       "<th style='text-align:left;border-bottom:2px solid #333;padding:4px'>Boat</th>"
+                       "<th style='text-align:left;border-bottom:2px solid #333;padding:4px'>"
+                       "Crew (stroke &rarr; bow)</th></tr>"]
+            for mb_row in mb_rows:
+                mb_edge = "2px solid #333" if mb_row["Boat"] == 1 else "1px solid #ccc"
+                mb_html.append(
+                    f"<tr><td style='padding:4px;border-top:{mb_edge}'>{mb_row['Run']}</td>"
+                    f"<td style='padding:4px;border-top:{mb_edge}'>{mb_row['Boat']}</td>"
+                    f"<td style='padding:4px;border-top:{mb_edge}'>"
+                    f"{escape(mb_row['Crew (stroke → bow)'])}</td></tr>")
+            mb_html.append("</table>")
+            st.markdown(f"**{int(mb_boats)} x {race_in}, {int(piece_m)} m, {int(mb_runs)} runs** "
+                        f"(seed {int(mb_seed)})", unsafe_allow_html=False)
+            st.markdown("".join(mb_html), unsafe_allow_html=True)
+
+        with st.expander("± on every comparison, widest first"):
+            st.caption("What each 'which of these two is quicker?' would come out to, in seconds "
+                       "per 500 m, 95% range. A pair the session separates well comes out low.")
+            st.dataframe(pd.DataFrame(
+                [{"Athlete": a, "v": b, "± s/500": round(pm, 2)}
+                 for (a, b), pm in sorted(mb_out["spread"].items(), key=lambda kv: -kv[1])],
+            ), hide_index=True, width="stretch")
+
+        st.caption("Boats keep their lanes, hulls and coxes all session, so each boat's own bias "
+                   "cancels out of the fit. Time every boat on every run and record each run as "
+                   "one piece with all the boats in it on Enter Piece.")
 
 # ---- Who's racing ------------------------------------------------------------
 racers = {}

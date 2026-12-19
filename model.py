@@ -325,7 +325,18 @@ def schedule_covariance(schedule, squad, boat_class, piece_length, noise=0.5,
                 # needs a number here. Which number is neither known nor needed: see above.
                 row[MARGIN_CELLS[j - 1]] = 0.0
         rows.append(row)
-    built = design(piece_rows(pd.DataFrame(rows), split), split, tech_spread, stroke_spread)
+    blocks = piece_rows(pd.DataFrame(rows), split)
+    built = design(blocks, split, tech_spread, stroke_spread)
+    # Every athlete in the schedule must have ended up with a column, or the covariance that
+    # comes back is quietly about a different session than the one asked about. piece_rows drops
+    # a boat whose names it doesn't recognise, so a crew given in the wrong shape, or a name not
+    # in the squad, would otherwise sail through and give confident nonsense.
+    planned = {name for run in schedule for boat in run for name in boat}
+    missing = sorted(planned - set(built["at"]))
+    if missing or len(blocks) != len(schedule):
+        raise ValueError(f"the schedule didn't turn into usable pieces: {len(blocks)} of "
+                         f"{len(schedule)} runs read, {len(missing)} athletes with no column"
+                         + (f" (first: {missing[0]})" if missing else ""))
     X = built["X"]
     cov = np.linalg.inv(X.T @ X / noise ** 2 + np.diag(built["precision"]))
     return cov, built["at"]
