@@ -3,7 +3,10 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 from model import head_to_heads
-from storage import load_json, load_pieces, load_squad, require_password, save_pieces
+from recording import (add_piece, crew_problems, default_rowed, load_plan, mark_void,
+                       margins_from_times, next_run, piece_record, relabel, run_progress,
+                       session_label, unmark_void)
+from storage import load_json, load_pieces, load_squad, require_password, save_json, save_pieces
 
 require_password()
 
@@ -24,19 +27,8 @@ def save_piece(session, boat_class, piece_length, crews, margins, lane1, conditi
     """crews is a list of 2 to 4 crews; margins maps a boat number (2, 3, 4) to its gap to Boat 1."""
     if piece_no is None:                                   # by hand: the next number after the last one
         piece_no = max(recorded(session), default=0) + 1
-    row = pd.DataFrame([{
-        "session": session, "piece": piece_no, "boat_class": boat_class,
-        "piece_length": piece_length,
-        "boat1": "|".join(crews[0]), "boat2": "|".join(crews[1]),
-        "boat3": "|".join(crews[2]) if len(crews) > 2 else None,
-        "boat4": "|".join(crews[3]) if len(crews) > 3 else None,
-        "margin": round(margins[2], 1),
-        "margin3": round(margins[3], 1) if 3 in margins else None,
-        "margin4": round(margins[4], 1) if 4 in margins else None,
-        "lane1": lane1, "conditions": conditions,
-    }])
-    everything = pd.concat([pieces_so_far, row], ignore_index=True).sort_values(["session", "piece"], kind="stable")
-    save_pieces(everything)
+    row = piece_record(session, piece_no, boat_class, piece_length, crews, margins, lane1, conditions)
+    save_pieces(add_piece(pieces_so_far, row))
     return piece_no
 
 def lane_and_conditions(session, key):
@@ -83,40 +75,138 @@ def margin_input(key, boats=2):
     except ValueError:
         st.write("Type every boat's time, e.g. 3:21.4")
         return None
-    margins = {boat: seconds[boat - 1] - seconds[0] for boat in range(2, boats + 1)}
+    margins = margins_from_times(seconds)
     st.write("  \n".join(f"Boat {boat}: {'behind' if m >= 0 else 'ahead of'} Boat 1 by {abs(m):.1f} s"
                          for boat, m in margins.items()))
     return margins
 
 # ---- From the saved plan ------------------------------------------------------
-plan = load_json("saved_plan")
+# A plan from either planner on the Plan page: two boats swapping one athlete at a time, or the
+# multi-boat designer's 2-4 boats rotating. Old two-boat plans load too (recording.load_plan).
+plan = load_plan(load_json("saved_plan"))
 
 mode = st.radio("How are you entering this?", ["From the saved plan", "Crews by hand"],
                 horizontal=True, index=0 if plan else 1, disabled=plan is None)
 
-if mode == "From the saved plan" and plan:
-    names = [s["name"] for s in plan["sessions"]]
-    session = st.selectbox("Session", names)
-    planned = plan["sessions"][names.index(session)]["pieces"]
-    # the next planned piece that hasn't been saved (so a deleted piece can be re-recorded)
-    missing = [k for k in range(1, len(planned) + 1) if k not in recorded(session)]
+def seat_names(size):
+    """Seat names from stroke to bow, the order crews are stored in."""
+    return ["Stroke"] + [str(k) for k in range(size - 1, 1, -1)] + ["Bow"] if size > 1 else ["Seat"]
 
-    if not missing:
-        st.success(f"All {len(planned)} pieces of {session} are recorded.")
-    else:
-        number = missing[0]
-        p = planned[number - 1]
-        st.subheader(f"Piece {number} of {len(planned)}: {p['swap']}")
-        seat_names = ["Stroke"] + [str(k) for k in range(len(p["boat1"]) - 1, 1, -1)] + ["Bow"]
-        st.table(pd.DataFrame({"Seat": seat_names[:len(p["boat1"])], "Boat 1": p["boat1"], "Boat 2": p["boat2"]}))
-        margins = margin_input("plan")
-        lane1, conditions = lane_and_conditions(session, "plan")
-        if st.button("Save piece", type="primary", disabled=margins is None):
-            n = save_piece(session, plan["boat_class"], plan["piece_length"], [p["boat1"], p["boat2"]],
-                           margins, lane1, conditions, piece_no=number)
-            st.toast(f"Saved piece {n}")
+def crew_editor(crews, key):
+    """The planned crews as pickers, for when somebody got into the wrong boat on the water.
+
+    Every seat starts on the planned athlete, so only the seats that went wrong need touching.
+    A seat offers everyone on that side of the squad, plus whoever was planned there (in case
+    they have since left the squad list)."""
+    size = len(crews[0])
+    names = seat_names(size)
+    fixed = []
+    for boat, (crew, column) in enumerate(zip(crews, st.columns(len(crews))), start=1):
+        with column:
+            st.markdown(f"**Boat {boat}**")
+            picked = []
+            for i, planned_name in enumerate(crew):
+                side = "S" if i % 2 == 0 else "B"            # stroke is stroke side; sides alternate
+                options = squad[squad["side"] == side]["name"].tolist()
+                if planned_name not in options:
+                    options = [planned_name] + options
+                picked.append(st.selectbox(f"{names[i]} ({side})", options,
+                                           index=options.index(planned_name),
+                                           key=f"fix-{key}-b{boat}s{i}"))
+            fixed.append(picked)
+    return fixed
+
+if mode == "From the saved plan" and plan:
+    tags = [f"{s['tag']} ({s['boats']} boats, {len(s['pieces'])} runs)" for s in plan["sessions"]]
+    which = st.selectbox("Planned session", range(len(tags)), format_func=lambda i: tags[i])
+    planned = plan["sessions"][which]
+    boat_class = planned.get("boat_class", plan["boat_class"])
+    piece_length = planned.get("piece_length", plan["piece_length"])
+
+    # The session is named with the day it is rowed, not the day it was planned: recency.py reads
+    # that date to decide how much the results count.
+    sessions_seen = set(pieces_so_far["session"].astype(str))
+    rowed_before = default_rowed(planned, sessions_seen)
+    rowed = st.date_input("Date rowed", rowed_before, key=f"rowed{which}",
+                          help="Saved in the session's name. The Selection page fades older racing "
+                               "by this date.")
+    session = session_label(rowed, planned["tag"])
+    old_session = planned.get("legacy_name") if planned.get("legacy_name") in sessions_seen \
+        else session_label(rowed_before, planned["tag"])
+    already = recorded(old_session) if old_session != session else set()
+    if already:
+        # one session's runs under two names would be read as two sessions: offer to move them
+        st.warning(f"{len(already)} run(s) of this session are saved as **{old_session}**. "
+                   f"Move them to {rowed} so the session stays in one piece?")
+        if st.button(f"Move them to {rowed}"):
+            save_pieces(relabel(pieces_so_far, old_session, session))
+            planned["rowed"] = str(rowed)
+            save_json("saved_plan", plan)
             st.rerun()
-        st.caption("Crews changed on the water? Switch to 'Crews by hand' for this piece.")
+        st.stop()
+    st.caption(f"Recording as **{session}** · {boat_class}, {piece_length} m")
+
+    states = run_progress(planned, recorded(session))
+    upcoming = next_run(planned, recorded(session))
+    marks = {"recorded": "✓", "void": "void", "to do": ""}
+    st.dataframe(pd.DataFrame([{"Run": k, "Status": "next" if k == upcoming else marks[state],
+                                "Before it": planned["pieces"][k - 1]["swap"]}
+                               for k, state in enumerate(states, start=1)]),
+                 hide_index=True, width="stretch", height=min(38 + 35 * len(states), 330))
+
+    open_runs = [k for k, state in enumerate(states, start=1) if state != "recorded"]
+    if not open_runs:
+        voided = states.count("void")
+        st.success(f"All {len(states)} runs of {session} are done"
+                   + (f" ({voided} void)." if voided else "."))
+    else:
+        number = st.selectbox("Run to record", open_runs,
+                              index=open_runs.index(upcoming) if upcoming in open_runs else 0,
+                              format_func=lambda k: f"Run {k}" + (" (void)" if states[k - 1] == "void"
+                                                                  else " (next)" if k == upcoming else ""),
+                              key=f"run{which}")
+        p = planned["pieces"][number - 1]
+        st.subheader(f"Run {number} of {len(states)}")
+        if states[number - 1] == "void":
+            reason = planned["void"].get(str(number)) or "no reason given"
+            st.info(f"Run {number} was marked void ({reason}). Recording it now un-voids it.")
+
+        key = f"{which}-{number}"
+        correcting = st.toggle("Someone sat in the wrong seat: correct the crews", key=f"fixing{key}")
+        if correcting:
+            crews = crew_editor(p["crews"], key)
+            st.caption("The run is saved with the crews as they actually rowed, not as planned.")
+        else:
+            crews = p["crews"]
+            size = len(crews[0])
+            st.table(pd.DataFrame({"Seat": seat_names(size),
+                                   **{f"Boat {j}": crew for j, crew in enumerate(crews, start=1)}}))
+        problems = crew_problems(crews)
+        for problem in problems:
+            st.warning(problem.capitalize() + ". Each athlete can only row once per run.")
+
+        margins = margin_input(f"plan{key}", len(crews))
+        lane1, conditions = lane_and_conditions(session, f"plan{key}")
+        c1, c2 = st.columns([1, 2])
+        if c1.button(f"Save run {number}", type="primary", disabled=margins is None or bool(problems)):
+            save_piece(session, boat_class, piece_length, crews, margins, lane1, conditions,
+                       piece_no=number)
+            saved_plan = unmark_void(plan, which, number)
+            saved_plan["sessions"][which]["rowed"] = str(rowed)
+            save_json("saved_plan", saved_plan)
+            st.session_state.pop(f"run{which}", None)          # so the next run comes up
+            st.toast(f"Saved run {number} of {session}")
+            st.rerun()
+        with c2.popover(f"Mark run {number} void"):
+            st.write("For a run that can't be used: a crashed start, a crab, a failed timer. "
+                     "Nothing is saved for it and the next run comes up.")
+            why = st.text_input("Why (optional)", key=f"why{key}")
+            if st.button(f"Run {number} is void", key=f"void{key}"):
+                saved_plan = mark_void(plan, which, number, why)
+                saved_plan["sessions"][which]["rowed"] = str(rowed)
+                save_json("saved_plan", saved_plan)
+                st.session_state.pop(f"run{which}", None)      # a void run stays pickable: move on
+                st.rerun()
 
 # ---- By hand ------------------------------------------------------------------
 else:

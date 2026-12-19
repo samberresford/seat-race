@@ -2,13 +2,12 @@ import base64
 from itertools import combinations
 from html import escape
 
-from datetime import date
-
 import numpy as np
 import pandas as pd
 import streamlit as st
 from model import (BOATS, TECH_SPREAD, fit_learning, load_results, opposing_pieces,
                    short_name, to_seconds)
+from recording import load_plan, make_plan, multi_boat_plan
 from session_design import check_entry, crew_order, design_session
 from storage import (load_half_life, load_json, load_margins, load_pieces, load_squad, require_password,
                      save_json)
@@ -241,6 +240,19 @@ with st.expander("Multi-boat session: everyone racing, 2-4 boats", expanded=Fals
                    "cancels out of the fit. Time every boat on every run and record each run as "
                    "one piece with all the boats in it on Enter Piece.")
 
+        # ---- Save it for the launch ----------------------------------------------
+        # Enter Piece then shows each run's crews already filled in, so the coach only types
+        # each boat's time. The date goes on when it is rowed, not now.
+        if st.button("Use this session: save it for recording on Enter Piece", type="primary",
+                     key="mb_save"):
+            save_json("saved_plan", multi_boat_plan(mb_out["schedule"], race_in, int(piece_m)))
+            st.success(f"Saved: {int(mb_boats)} x {race_in}, {int(mb_runs)} runs of {int(piece_m)} m. "
+                       "Open Enter Piece on the launch to record it run by run.")
+        mb_current = load_plan(load_json("saved_plan"))
+        if mb_current:
+            st.caption(f"Saving replaces the plan saved for recording now "
+                       f"({', '.join(s['tag'] for s in mb_current['sessions'])}).")
+
 # ---- Who's racing ------------------------------------------------------------
 racers = {}
 with st.expander(f"Who's racing ({need} per side)", expanded=True):
@@ -455,16 +467,14 @@ run_sheet = pd.DataFrame(rows)
 
 # ---- Save the plan for recording on the launch -------------------------------
 if st.button("Use this plan: save it for recording results", type="primary"):
-    plan = {"boat_class": race_in, "piece_length": int(piece_m), "sessions": []}
-    for n_s, pieces in enumerate(sessions, start=1):
-        plan["sessions"].append({
-            "name": f"{date.today()} S{n_s}",
-            "pieces": [{
-                "boat1": [name for _, _, name in seat_layout(p["crews"][1])],   # stroke to bow
-                "boat2": [name for _, _, name in seat_layout(p["crews"][2])],
-                "swap": "Start crews" if p["swap"] is None else f"{p['swap'][0]} ↔ {p['swap'][1]}",
-            } for p in pieces],
-        })
+    # Each session is saved without a date ("S1", "S2"): Enter Piece adds the day it is rowed.
+    plan = make_plan(race_in, piece_m, [
+        (f"S{n_s}", [{
+            "crews": [[name for _, _, name in seat_layout(p["crews"][boat])]   # stroke to bow
+                      for boat in (1, 2)],
+            "swap": "Start crews" if p["swap"] is None else f"{p['swap'][0]} ↔ {p['swap'][1]}",
+        } for p in pieces])
+        for n_s, pieces in enumerate(sessions, start=1)])
     save_json("saved_plan", plan)
     st.success("Plan saved. Open Enter Piece to record each piece as it's rowed.")
 
