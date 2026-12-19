@@ -5,6 +5,16 @@ pieces.csv
 seat_races.csv
 gsheets_key.json
 .streamlit/secrets.toml
+margins.csv
+
+# GPS tracks: where real people were (see tools/real_data_guard.py)
+*.gpx
+*.GPX
+*.fit
+*.FIT
+[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*.csv
+*gps*.csv
+*GPS*.csv
 
 saved_plan.json
 must_race.json

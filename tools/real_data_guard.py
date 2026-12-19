@@ -18,7 +18,9 @@ at what is inside them: one of the files it guards is a live Google key.
 The list holds three kinds of entry: a bare name like "squad.csv", caught
 wherever in the tree it sits; a path like ".streamlit/secrets.toml", which must
 match from the repository root; and a folder like "private/", which catches
-every file beneath it, however deep.
+every file beneath it, however deep. GPS tracks are caught by the shape of their
+names instead (TRACK_PATTERNS), because every outing's file is called something
+different.
 
 Run it by hand to check what is staged right now:
 
@@ -40,6 +42,17 @@ PROTECTED = [
     "seat_races.csv",     # the older results file
     "gsheets_key.json",   # a live Google service-account key
     ".streamlit/secrets.toml",   # squad passwords
+    "margins.csv",        # real results remembered only as a margin
+]
+
+# GPS tracks from a phone or watch in the boat: where real people were, and when. Each outing's
+# file has its own name, so they are caught by pattern, on the file's name alone, case ignored:
+# any .gpx or .fit file; a CSV named the way GPSLogger names one, by date (20260110.csv,
+# 20260110083000.csv); and any CSV with "gps" in its name.
+TRACK_PATTERNS = [
+    re.compile(r"\.(gpx|fit)$", re.IGNORECASE),
+    re.compile(r"^\d{8}[^/]*\.csv$", re.IGNORECASE),
+    re.compile(r"gps[^/]*\.csv$", re.IGNORECASE),
 ]
 
 
@@ -49,6 +62,8 @@ def is_protected(path):
     Windows-style backslashes are turned into "/" first, so a path git reports
     one way and a hook reports the other are judged the same."""
     path = path.replace("\\", "/")
+    if any(pattern.search(path.split("/")[-1]) for pattern in TRACK_PATTERNS):
+        return True
     for name in PROTECTED:
         if name.endswith("/"):
             # A whole folder: "private/history/men_runs.csv" starts with it, and
