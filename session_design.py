@@ -379,7 +379,9 @@ def pieces_needed(learned, pieces, margins, squad, pairs, roster, half_life=None
     from model import read_blocks
     z = NormalDist().inv_cdf(target)             # 90% sure = 1.28 standard deviations clear of zero
     split = dict(zip(squad["name"], squad["best_2k"].apply(to_seconds) / 4))
-    noise = learned["noise"] if learned else 0.5
+    # the noise the fit's own error bars are worked out at (see fit_learning), so the pieces
+    # planned on top are priced on the same footing as the doubt a coach sees now
+    noise = learned["range_noise"] if learned else 0.5
     cap = max_sessions * runs
 
     out, open_pairs, gap_of = {}, [], {}
