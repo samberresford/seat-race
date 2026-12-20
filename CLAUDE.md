@@ -4,7 +4,8 @@ A Streamlit app that works out how fast each rower is from seat-racing margins.
 `model.py` holds the maths (`recency.py` the date weighting, `backtest.py` the half-life test), `session_design.py` the planning of a multi-boat session,
 `recording.py` the saved plan and recording it run by run on Enter Piece,
 `gps.py` finding and timing pieces in a phone's GPS track,
-`storage.py` the CSV/Sheets layer, `pages/` the screens, `tools/` the odd jobs.
+`storage.py` the CSV/Sheets layer, `pages/` the screens, `tools/` the odd jobs,
+`scripts/make_paper_figures.py` the write-up's figures, rebuilt from simulations into `paper/figures/`.
 
 ## Real athlete data never goes on GitHub
 
@@ -54,7 +55,7 @@ That is how the club's own imported history is looked at, so point it at a folde
 pytest tests -q
 ```
 
-Eighty-six checks. Eleven in `tests/test_model.py` that the fit recovers scores
+Eighty-nine checks. Eleven in `tests/test_model.py` that the fit recovers scores
 it was given, agrees with the old single-swap model, puts fours and eights on
 one scale, estimates its own noise, and reads a result remembered only as a
 margin as exactly the race it came from; seven in `tests/test_storage.py` on
@@ -75,7 +76,9 @@ fits, that old two-boat plans still load, that a corrected crew is the one saved
 void runs, re-recording and moving a session to another date behave; eleven in
 `tests/test_gps.py` on made-up tracks that GPX and CSV read alike, that the three pieces
 are found with the right durations and splits, that unsure points are dropped, that gates
-time the same water whatever the start, and that the guard refuses GPS tracks; seven in
+time the same water whatever the start, and that the guard refuses GPS tracks; three in
+`tests/test_paper_figures.py` that every paper figure still builds in `--quick` mode, that the
+same seeds give the same numbers, and that rotating four 4s still beats one swap; seven in
 `tests/test_robust.py` that one piece 15 s out barely moves the robust scores or the noise while
 it drags the plain fit, that the bad piece gets almost no weight and is still shown, that clean
 racing comes out nearly unchanged, that a voided run is still gone entirely, and that the robust
