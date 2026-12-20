@@ -396,8 +396,11 @@ def pieces_needed(learned, pieces, margins, squad, pairs, roster, half_life=None
     if not open_pairs or roster is None:
         return out
 
-    old_blocks = read_blocks(pieces, margins, split, half_life)[0] if not (
-        pieces.empty and (margins is None or margins.empty)) else []
+    if learned is not None and learned.get("blocks") is not None:
+        old_blocks = learned["blocks"]           # as the fit weighed them, robust weights included
+    else:
+        old_blocks = read_blocks(pieces, margins, split, half_life)[0] if not (
+            pieces.empty and (margins is None or margins.empty)) else []
     at_cap = {pair: [] for pair in open_pairs}
     firsts = {pair: [] for pair in open_pairs}
     for seed in seeds:

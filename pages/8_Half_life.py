@@ -6,8 +6,8 @@ import streamlit as st
 from backtest import compare_half_lives
 from recency import session_date
 from simulate_season import drifting_season, hidden_scores
-from storage import (MARGIN_COLUMNS, load_half_life, load_margins, load_pieces, load_squad,
-                     require_password, save_half_life)
+from storage import (MARGIN_COLUMNS, load_half_life, load_margins, load_pieces, load_robust,
+                     load_squad, require_password, save_half_life)
 
 require_password()
 
@@ -56,11 +56,11 @@ if len(candidates) < 2:
 
 
 @st.cache_data(show_spinner="Testing each half-life on every session...")
-def compare_cached(pieces, squad, margins, candidates):
-    return compare_half_lives(pieces, squad, margins, half_lives=list(candidates))
+def compare_cached(pieces, squad, margins, candidates, robust):
+    return compare_half_lives(pieces, squad, margins, half_lives=list(candidates), robust=robust)
 
 
-result = compare_cached(pieces, squad, margins, tuple(candidates))
+result = compare_cached(pieces, squad, margins, tuple(candidates), load_robust())
 if result.empty:
     st.info("Not enough earlier sessions to predict anything yet.")
     st.stop()

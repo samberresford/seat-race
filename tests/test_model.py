@@ -356,8 +356,10 @@ def test_a_margin_only_result_matches_the_pieces_it_came_from():
     m1, m2 = 4.0, -2.5                      # Boat 1 ahead by 4.0 s, then 2.5 s behind
     gap_change = m1 - m2                    # 6.5 s: Athlete 03 is the quicker of the two
 
-    from_pieces = fit_learning(one_swap_raced(m1, m2), squad)
-    from_margin = fit_learning(pd.DataFrame(), squad,
+    # robust=False: the identity is about the plain fit. The robust one weighs each piece by how
+    # far it misses, and two timed pieces can't be weighed exactly as the single result they make.
+    from_pieces = fit_learning(one_swap_raced(m1, m2), squad, robust=False)
+    from_margin = fit_learning(pd.DataFrame(), squad, robust=False,
                                margins=remembered("Athlete 03", "Athlete 07", gap_change))
 
     assert from_pieces["pieces_used"] == 2 and from_pieces["margins_used"] == 0
@@ -394,11 +396,13 @@ def test_a_half_weight_result_counts_half():
     row adds to the fit. On its own a half-weight result moves a score less and leaves a wider
     range than a full one - it is believed less, not believed differently."""
     squad = eight_rowers()
-    full = fit_learning(pd.DataFrame(), squad, margins=remembered("Athlete 03", "Athlete 07", 6.5))
-    twice_at_half = fit_learning(pd.DataFrame(), squad,
+    # robust=False: this pins down what the coach's own weight means, with no automatic weight on top
+    full = fit_learning(pd.DataFrame(), squad, robust=False,
+                        margins=remembered("Athlete 03", "Athlete 07", 6.5))
+    twice_at_half = fit_learning(pd.DataFrame(), squad, robust=False,
                                  margins=remembered("Athlete 03", "Athlete 07", 6.5,
                                                     weight=0.5, how_many=2))
-    once_at_half = fit_learning(pd.DataFrame(), squad,
+    once_at_half = fit_learning(pd.DataFrame(), squad, robust=False,
                                 margins=remembered("Athlete 03", "Athlete 07", 6.5, weight=0.5))
 
     whole, whole_pm = recovered(full, "Athlete 03")

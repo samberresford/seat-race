@@ -141,7 +141,9 @@ def test_the_predicted_error_bars_are_the_ones_the_fit_produces():
             row["boat2" if j == 2 else f"boat{j}"] = "|".join(crew)
             row["margin" if j == 2 else f"margin{j}"] = float(rng.normal(0, 3))   # pure invention
         rows.append(row)
-    out = fit_learning(pd.DataFrame(rows), squad)
+    # robust=False: the planner prices the plain fit, since it can't know in advance which future
+    # piece the robust fit will doubt. On clean racing the two differ by a few percent at most.
+    out = fit_learning(pd.DataFrame(rows), squad, robust=False)
     cov, at = schedule_covariance(crews, squad, FOURS, 1000, noise=out["noise"])
 
     scores = out["scores"].set_index("athlete")
