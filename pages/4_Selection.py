@@ -3,9 +3,10 @@ import pandas as pd
 import streamlit as st
 from model import (BOATS, chance_faster, describe_confidence, fit_learning, load_results,
                    opposing_pieces, show_chance, to_seconds)
+from selection_report import pieces_needed_text, report_data, report_html
 from session_design import need_priorities, pieces_needed, rotation_roster
-from storage import (load_half_life, load_margins, load_pieces, load_robust, load_squad,
-                     require_password, save_json, save_robust)
+from storage import (current_squad, demo, load_half_life, load_margins, load_pieces, load_robust,
+                     load_squad, require_password, save_json, save_robust)
 
 require_password()
 
@@ -227,6 +228,7 @@ for side in ("S", "B"):
 
 st.subheader("How much more racing would settle each call")
 roster = rotation_roster(squad, near_pairs, closeness) if near_pairs else None
+estimates = None                                 # pieces_needed's answer, kept for the report
 if not near_pairs:
     st.write("Nobody is on a cut-off: there are no more athletes than seats.")
 elif roster is None:
@@ -238,13 +240,7 @@ else:
 
     def settled_text(a, b):
         info = estimates[(a, b)]
-        sure = f"{show_chance(info['sure_now'])} sure"
-        if info["pieces"] == 0:
-            return f"{sure}: already settled"
-        if info["pieces"] is None:
-            return (f"{sure}: too close to call. Even 4 more sessions could only separate a gap "
-                    f"of {info['callable_gap']:.2f} s/500 or more")
-        return f"{sure}: about {info['pieces']} more pieces ({info['sessions']} session(s))"
+        return f"{show_chance(info['sure_now'])} sure: {pieces_needed_text(info)}"
 
     near_rows = []
     for side in ("S", "B"):
@@ -284,3 +280,16 @@ else:
     if st.button("Prioritise these in the next plan", type="primary"):
         save_json("must_race", [list(pair) for pair in needed])
         st.success("Saved. The Seat Racing plan will put these pairs in opposite boats and race them first.")
+
+# ---- The coach's printable report ----------------------------------------------
+st.subheader("Selection report")
+st.caption("One printable page per side: the ranking with 95% ranges, the chance each athlete is "
+           "quicker than the next, the close calls at the cut-off and what to race next. Open "
+           "it in a browser and print it, or choose \"Save as PDF\" in the print dialog.")
+report = report_data(learned, squad, select_for, half_life, needs=estimates,
+                     squad_name=current_squad() or ("Demo squad (made-up athletes)" if demo()
+                                                    else "This squad"),
+                     target=sure_enough, robust=robust)
+st.download_button("Download the selection report", report_html(report),
+                   file_name=f"selection-report-{report['date']}.html", mime="text/html",
+                   type="primary")
