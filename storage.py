@@ -57,6 +57,37 @@ def _file(name):
     return os.path.join(folder, name) if folder else name
 
 
+# ---- A backup of everything a squad has entered ------------------------------------
+def backup_zip(tables, plan=None, when=None):
+    """A zip file's bytes holding each table as a CSV, plus the saved plan as JSON.
+
+    `tables` is {"pieces": table, "squad": table, ...}. A zip of plain CSV files needs nothing
+    beyond Python itself and opens in any spreadsheet program, so a coach can keep a copy on
+    their own laptop in case the sheet is ever lost, and see exactly what is in it."""
+    import io
+    import zipfile
+    when = when or date.today()
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as book:
+        for name, table in tables.items():
+            if table is not None:
+                book.writestr(f"{name}.csv", table.to_csv(index=False))
+        if plan:
+            book.writestr("saved_plan.json", json.dumps(plan, indent=1))
+        book.writestr("README.txt",
+                      f"Seat Racing backup made {when.isoformat()}.\n"
+                      "pieces.csv: every recorded piece; margins.csv: results kept only as a margin;\n"
+                      "squad.csv: athletes, sides and ergs; saved_plan.json: the plan on Enter Piece.\n"
+                      "Margins are seconds over the piece, positive when Boat 1 was ahead.\n")
+    return out.getvalue()
+
+
+def current_backup():
+    """backup_zip of whatever this squad has now, wherever it is kept."""
+    return backup_zip({"pieces": load_pieces(), "margins": load_margins(), "squad": load_squad()},
+                      plan=load_json("saved_plan"))
+
+
 # ---- Settings and the sheet ---------------------------------------------------------
 def _setting(name):
     """A value from .streamlit/secrets.toml (or Streamlit Cloud's secrets), if there is one."""
@@ -128,10 +159,25 @@ def _make_room(tab, rows, columns):
 
 
 def _write_tab(tab, table):
+    """Save a whole table into a tab, so that a save cut off part-way can never lose data.
+
+    The old way cleared the tab and then wrote the table: two requests to Google, and a
+    connection dropped between them left an empty tab. Now the save is ONE request. The new
+    table is written from the top-left cell, and every cell of the grid beyond it - rows that
+    held pieces since deleted, columns no longer used - is written blank in the same request.
+    A single values.update request to the Sheets API is applied all together or not at all, so
+    after any failure the tab holds either the whole old table or the whole new one.
+
+    (Growing the grid first, in _make_room, is a separate request, but it only adds empty
+    cells: if the save stops after it, the old table is still all there.) Blank cells at the
+    bottom and right are not read back: Sheets leaves trailing empty rows off a read.
+    """
     rows = [list(table.columns)] + table.astype(object).where(table.notna(), "").values.tolist()
     _make_room(tab, len(rows), len(table.columns))
-    tab.clear()
-    tab.update(rows, value_input_option="RAW")        # RAW stops Sheets turning 6:31.8 into a time
+    width, depth = max(tab.col_count, len(table.columns)), max(tab.row_count, len(rows))
+    padded = [list(row) + [""] * (width - len(row)) for row in rows]
+    padded += [[""] * width for _ in range(depth - len(rows))]
+    tab.update(padded, value_input_option="RAW")      # RAW stops Sheets turning 6:31.8 into a time
 
 
 def _tab(base, columns, local_file, squad):
