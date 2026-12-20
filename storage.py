@@ -26,6 +26,10 @@ from recency import DEFAULT_HALF_LIFE
 PIECE_COLUMNS = ["session", "piece", "boat_class", "piece_length", "boat1", "boat2",
                  "margin", "lane1", "conditions"]
 PIECE_COLUMNS += ["boat3", "boat4", "margin3", "margin4"]
+# Pieces timed from GPS tracks (pages/9_GPS_pieces.py): marked source = "gps", with the wind the
+# coach entered from a forecast (m/s, and the compass direction it blows from) and each boat's
+# heading. Stored for a later look at wind; the model does not read them.
+PIECE_COLUMNS += ["source", "wind_speed", "wind_from", "heading1", "heading2", "heading3", "heading4"]
 SQUAD_COLUMNS = ["name", "side", "best_2k", "coach_rank"]
 
 # A result where the boats' times are long gone and only the margin survives: who beat whom, by
