@@ -12,12 +12,12 @@ A crew selection tool I built for the University of Exeter Boat Club (about 300 
 <tr>
 <td width="33%"><img src="docs/selection.png" alt="The Selection page: who's in on each side, with boat-moving scores and pieces rowed"></td>
 <td width="33%"><img src="docs/learning.png" alt="The Learning page: margins learned from, how much ergs explain, the noise per margin, and each athlete's boat-moving score with a 95% range"></td>
-<td width="33%"><img src="docs/gps-pieces.png" alt="The GPS pieces page finding three pieces in a made-up outing"></td>
+<td width="33%"><img src="docs/gps-pieces.png" alt="The GPS pieces page saving a made-up outing as results: each boat timed over the same water, with the margin, heading and a confirm button"></td>
 </tr>
 <tr>
 <td align="center"><b>Selection</b>: who's in, and how sure</td>
 <td align="center"><b>Learning</b>: scores with 95% ranges</td>
-<td align="center"><b>GPS pieces</b>: pieces found in a track</td>
+<td align="center"><b>GPS pieces</b>: tracks saved as results</td>
 </tr>
 </table>
 
@@ -61,7 +61,7 @@ Crew selection usually leans on erg scores plus a coach's eye for technique. Erg
 
 ## Tested
 
-`pytest tests -q` runs 92 automated checks, and **GitHub Actions runs them on every push and pull request**. A wrong score here sends the wrong person to the bank. The tests run on made-up data where the right answer is known: `simulate_season.py` builds a pretend season with hidden scores and lane biases, and the fit recovers the scores with a correlation of about 0.95. They also check that:
+`pytest tests -q` runs 107 automated checks, and **GitHub Actions runs them on every push and pull request**. A wrong score here sends the wrong person to the bank. The tests run on made-up data where the right answer is known: `simulate_season.py` builds a pretend season with hidden scores and lane biases, and the fit recovers the scores with a correlation of about 0.95. They also check that:
 
 - the session designer only builds sessions a coach could row, and its promised error bars are the ones the fit delivers;
 - a designed four-boat session recorded run by run on Enter Piece fits correctly, voids and crew corrections included;
