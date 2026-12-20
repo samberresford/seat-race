@@ -2,9 +2,9 @@
 Shared seat racing maths, used by every page.
 Keeping it in one file means every page ranks athletes the same way.
 """
-import os
-
+import functools
 import math
+import os
 
 import numpy as np
 import pandas as pd
@@ -20,6 +20,16 @@ BOATS = {"8+": 8, "4- / 4+": 4, "2-": 2}
 # Someone the pieces say nothing about comes out of the fit at 0 with this much uncertainty, so
 # the pages use it for anyone who hasn't raced at all and the two agree by construction.
 TECH_SPREAD = 1.5
+
+# How heavy-tailed the robust fit assumes a margin's wobble is: the "degrees of freedom" of a
+# Student-t distribution. A bell curve says a margin five noise-widths out essentially never
+# happens, so one crab or one steering mistake drags the whole fit towards it. A Student-t with
+# a few degrees of freedom says such a margin is rare but possible, and gives it little say
+# instead. Smaller numbers distrust odd margins more; very large ones turn back into the bell
+# curve. 6 is a middle way: on clean data the scores are only about 3% less precise than the bell
+# curve's (worked out for normal noise), while a margin 15 s off over 1000 m - thirty
+# noise-widths - keeps under 1% of its say. See robust_weight below.
+ROBUST_DF = 6.0
 
 # rough club men's boat speeds in metres per second (about a 6:00 8+, 6:40 4-, 7:20 2-)
 # only used to turn a power gap into a predicted margin in seconds
@@ -37,7 +47,7 @@ def to_time(s):
     return f"{int(s // 60)}:{s % 60:04.1f}"
 
 
-# short name for diagrams: "Elliott Lynch Warden" -> "Elliott L", but "Athlete 01" stays whole
+# short name for diagrams: "Firstname Middle Surname" -> "Firstname M", but "Athlete 01" stays whole
 def short_name(name):
     parts = name.split()
     if len(parts) == 1 or any(ch.isdigit() for ch in parts[1]):
@@ -535,8 +545,54 @@ def schedule_covariance(schedule, squad, boat_class, piece_length, noise=0.5,
     return cov, built["at"]
 
 
+@functools.lru_cache(maxsize=None)
+def _t_scale(size, df=ROBUST_DF):
+    """How much narrower a Student-t's own "width" comes out than the noise, on clean data.
+
+    A Student-t fitted to margins that really do wobble like a bell curve settles on a width a
+    little smaller than their standard deviation, because it shrugs off the largest ordinary
+    wobbles. This is the ratio, worked out once by drawing a large fixed set of bell-curve
+    blocks of `size` margins and solving for the width the fit would settle on. It comes back
+    squared, as the robust fit uses it. The fit allows for it, so the noise it reports still
+    means "the standard deviation of one good margin" - the same number the plain fit reports -
+    and the error bars stay the same size on clean data. For 6 degrees of freedom the width is
+    about 0.87 of the noise for one margin (0.77 squared)."""
+    squares = np.random.default_rng(0).normal(size=(200_000, size)) ** 2
+    q = squares.sum(axis=1)
+    c2 = 1.0
+    for _ in range(200):
+        u = (df + size) / (df + q / c2)
+        fresh = float(np.mean(u * q)) / size
+        if abs(fresh - c2) < 1e-10:
+            break
+        c2 = fresh
+    return c2
+
+
+def robust_weight(squared_miss, size, df=ROBUST_DF):
+    """The automatic weight, between 0 and about 1 + size/df, of a piece whose margins miss the
+    fit by `squared_miss` noise-widths squared in all (`size` margins in the piece).
+
+    This is the Student-t's way of saying how far to believe a result:
+
+        weight = (df + size) / (df + squared miss / t-width^2)
+
+    A piece that misses by about what the stopwatch's wobble would give gets a weight near 1,
+    sometimes a touch above. One that misses by five noise-widths gets under a fifth, and one
+    that misses by thirty (a crab, a boat that steered into the bank) almost nothing. It is the
+    same kind of weight as a coach's "check", applied automatically, and it falls smoothly
+    rather than at a cut-off, so no piece is ever thrown away by a rule.
+
+    The piece is weighed as a whole, not boat by boat: its margins are all measured against
+    Boat 1, so a crab in Boat 1 spoils every one of them, and taking the piece together catches
+    that case as well as a crab in one of the other boats."""
+    size = np.asarray(size)
+    narrower = np.vectorize(lambda k: _t_scale(int(k), df))(size)
+    return (df + size) / (df + np.asarray(squared_miss) / narrower)
+
+
 def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, noise=0.5,
-                 margins=None, half_life=None):
+                 margins=None, half_life=None, robust=True):
     """Learn from every recorded piece how much each athlete moves a boat beyond their erg,
     and how much each stroke lifts a crew.
 
@@ -561,6 +617,14 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
     by 0.5 ** (days before the latest session / half_life), so an athlete who has improved is
     judged on what they are doing now. See recency.py for how a session's date is read.
 
+    `robust` (on by default) stops one bad piece - a crab, a steering mistake, a stopwatch
+    started late - from dragging everyone's scores towards it. Instead of assuming every margin
+    wobbles like a bell curve, it assumes a Student-t (ROBUST_DF above), which allows the odd
+    wild margin, and works out from the fit itself how much to believe each piece: an ordinary
+    piece keeps a weight near 1, a wild one falls towards 0 (see robust_weight). The weights are
+    in `checked["auto_weight"]`. They sit on top of the coach's own "check" and "void" marks,
+    which still work as before. With robust=False the fit is exactly the plain one.
+
     Scores start at 0 and only move away when the pieces back it up (a ridge prior).
     All numbers are in seconds per 500 m for one rower, so 8s, 4s and 2s compare.
     """
@@ -583,37 +647,88 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
         y[start:stop] = scale @ y[start:stop]
         start = stop
 
+    # Which rows belong to which piece, and how many margins each piece has: the robust weights
+    # below are worked out a whole piece at a time.
+    piece_of = np.repeat(np.arange(len(blocks)), [len(block) for block in blocks])
+    size_of = np.array([len(blocks[b]) for b in piece_of])
+    # The automatic weight of each row (the same for every row of one piece), and how much
+    # narrower the Student-t's width is than the noise for a piece that size (see _t_scale).
+    # Both start at 1, which is exactly the plain bell-curve fit.
+    auto = np.ones(len(rows))
+    narrower = np.ones(len(rows))
+
     def solve(noise):
-        A = X.T @ X / noise ** 2 + np.diag(precision)
-        b = X.T @ y / noise ** 2 + precision * prior_mean
+        A = X.T @ (auto[:, None] * X) / noise ** 2 + np.diag(precision)
+        b = X.T @ (auto * y) / noise ** 2 + precision * prior_mean
         cov = np.linalg.inv(A)
         return cov @ b, cov
 
-    coef, cov = solve(noise)
-    for _ in range(5):                                   # measure the noise from the leftovers
-        resid = y - X @ coef
-        # How many rows' worth of noise there is left to measure from. Each row's "leverage" is
-        # how much of it the fit has already used up on its own parameters: a boat's offset
-        # swallows one whole row's worth between its pieces, a shrunk score less than one. For
-        # ordinary rows this adds up to the usual ridge count, trace of the hat matrix.
-        #
-        # A faded row is the same stopwatch, merely less relevant, so it is worth only its
-        # recency weight as a measure of noise AND only that much of whatever it spent: an old
-        # session's offsets are fitted almost entirely from its own faint rows, so they cost
-        # that session's faint weight, not a whole parameter each. Counting them whole made the
-        # noise estimate read about 50% too high once old sessions were faded.
-        leverage = np.einsum("ij,jk,ik->i", X, cov, X) / noise ** 2
-        spare = float(np.sum(recency * (1.0 - leverage)))
-        if len(rows) < 10 or spare < 2:
-            break                                        # too little data: keep the starting noise
-        fresh = max(0.05, float(np.sqrt(float(resid @ resid) / spare)))
-        if abs(fresh - noise) < 1e-4:
-            noise = fresh
-            break
-        noise = fresh
+    def settle_noise(noise):
+        """Fit, measure the noise from the leftovers, refit, until the noise stops changing."""
         coef, cov = solve(noise)
+        for _ in range(5):
+            resid = y - X @ coef
+            # How many rows' worth of noise there is left to measure from. Each row's "leverage"
+            # is how much of it the fit has already used up on its own parameters: a boat's
+            # offset swallows one whole row's worth between its pieces, a shrunk score less than
+            # one. For ordinary rows this adds up to the usual ridge count, trace of the hat matrix.
+            #
+            # A faded row is the same stopwatch, merely less relevant, so it is worth only its
+            # recency weight as a measure of noise AND only that much of whatever it spent: an old
+            # session's offsets are fitted almost entirely from its own faint rows, so they cost
+            # that session's faint weight, not a whole parameter each. Counting them whole made
+            # the noise estimate read about 50% too high once old sessions were faded.
+            #
+            # In the robust fit a row also counts by its automatic weight - so a crab, weighted
+            # almost to nothing, adds almost nothing to the noise either - and is divided by how
+            # much narrower the Student-t runs than the noise, so the answer is still the wobble
+            # of one good margin, on the same scale as the plain fit's.
+            leverage = auto * np.einsum("ij,jk,ik->i", X, cov, X) / noise ** 2
+            spare = float(np.sum(recency * (1.0 - leverage)))
+            if len(rows) < 10 or spare < 2:
+                break                                    # too little data: keep the starting noise
+            fresh = max(0.05, float(np.sqrt(float(np.sum(auto * resid ** 2 / narrower)) / spare)))
+            if abs(fresh - noise) < 1e-4:
+                noise = fresh
+                break
+            noise = fresh
+            coef, cov = solve(noise)
+        return noise, coef, cov
+
+    noise, coef, cov = settle_noise(noise)
+    if robust:
+        # Iteratively reweighted least squares: weigh each piece by how far it misses the fit,
+        # refit with those weights, and repeat until the weights stop moving. It starts from the
+        # plain fit, which an outlier has dragged towards itself, so the outlier's first weight is
+        # only moderately low; each round the fit moves back towards the other pieces, the miss
+        # grows and the weight falls further. This is the standard way of fitting Student-t
+        # errors, and every round can only improve the fit, so it settles.
+        narrower = np.array([_t_scale(int(size)) for size in size_of])
+        for _ in range(100):
+            resid = y - X @ coef
+            # Each piece's miss in noise-widths squared, added over its margins. Two corrections
+            # make it a fair measure of how surprising the piece is:
+            #   * dividing by recency undoes the fading only: an old piece is judged against the
+            #     same stopwatch as a new one, while a piece the coach marked "check" is (rightly)
+            #     allowed a bigger miss, since its rows were scaled by the coach's weight too;
+            #   * dividing by (1 - leverage) undoes what the fit has already bent towards that
+            #     row (see settle_noise), because a leftover is always a little smaller than the
+            #     row's real error. Without this every piece looks a little too good, gets a
+            #     weight a little above 1, and the noise came out about 12% too high on clean data.
+            leverage = auto * np.einsum("ij,jk,ik->i", X, cov, X) / noise ** 2
+            room = np.maximum(1.0 - leverage, 1e-6)
+            miss = np.bincount(piece_of, weights=resid ** 2 / (recency * room), minlength=len(blocks))
+            fresh = robust_weight(miss[piece_of] / noise ** 2, size_of)
+            if np.max(np.abs(fresh - auto)) < 1e-4:
+                break
+            auto = fresh
+            noise, coef, cov = settle_noise(noise)
 
     se = np.sqrt(np.diag(cov))
+    weighted_blocks, start = [], 0
+    for block in blocks:
+        weighted_blocks.append([dict(row, weight=row["weight"] * auto[start]) for row in block])
+        start += len(block)
     rowed = {name: 0 for name in names}
     for block in blocks:
         for name in set(sum([block[0]["crew1"]] + [row["crew_other"] for row in block], [])):
@@ -657,6 +772,9 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
     # a single margin is worth `noise` seconds of wobble, which over 500 m of a long piece is less
     checked["surprise"] = ((checked["actual_per_500"] - checked["expected_per_500"]).abs()
                            / (noise * 500 / checked["piece_length"]))
+    # the robust fit's own say on each margin: about 1 for an ordinary piece, near 0 for one it
+    # has decided not to believe (always 1 with robust=False). On top of any "check" weight.
+    checked["auto_weight"] = auto
 
     erg_part = np.var([coef[0] * -split[name] for name in names])
     tech_part = np.var(coef[1:1 + len(names)])
@@ -669,7 +787,10 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
         # what the probability and planning functions need: every coefficient with its covariance,
         # and which column belongs to whom (column 0 is the erg weight)
         "coef": coef, "cov": cov, "at": built["at"], "split": split,
-        "half_life": half_life, "recency": fade,
+        "half_life": half_life, "recency": fade, "robust": bool(robust),
+        # the pieces as the fit finally weighed them, automatic weights included, so a planner
+        # adding pieces on top (schedule_covariance's `already`) starts from this very fit
+        "blocks": weighted_blocks,
     }
 
 

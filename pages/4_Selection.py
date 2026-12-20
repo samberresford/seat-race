@@ -4,8 +4,8 @@ import streamlit as st
 from model import (BOATS, chance_faster, describe_confidence, fit_learning, load_results,
                    opposing_pieces, show_chance, to_seconds)
 from session_design import need_priorities, pieces_needed, rotation_roster
-from storage import (load_half_life, load_margins, load_pieces, load_squad, require_password,
-                     save_json)
+from storage import (load_half_life, load_margins, load_pieces, load_robust, load_squad,
+                     require_password, save_json, save_robust)
 
 require_password()
 
@@ -23,7 +23,8 @@ side_of = dict(zip(squad["name"], squad["side"]))
 recorded = load_pieces()
 remembered = load_margins()
 half_life = load_half_life()
-learned = (fit_learning(recorded, squad, margins=remembered, half_life=half_life)
+robust = load_robust()          # switched on and off under "Results that don't fit" below
+learned = (fit_learning(recorded, squad, margins=remembered, half_life=half_life, robust=robust)
            if not (recorded.empty and remembered.empty) else None)
 # Both sources count as a direct race here: a result remembered only as a margin is still two
 # named athletes swapped against each other, which is exactly what this page asks about.
@@ -169,22 +170,46 @@ for side, label in [("S", "Stroke side"), ("B", "Bow side")]:
 
 # ---- Surprising results --------------------------------------------------------
 if learned:
-    odd = learned["checked"][learned["checked"]["surprise"] > 2.5]
-    if not odd.empty:
-        st.subheader("Results that don't fit")
+    st.subheader("Results that don't fit")
+    # The setting is saved for every page, like the half-life. Changing it here saves it and
+    # reruns the page, so the fit at the top is redone with the new setting.
+    robust_now = st.toggle(
+        "Down-weight results that don't fit automatically", value=robust,
+        help="On: a piece that misses everything else by far more than the stopwatch's usual "
+             "wobble (a crab, a steering mistake, a watch started late) gets less say in every "
+             "score, worked out by the fit itself. Off: every piece counts in full unless you "
+             "mark it 'check' or 'void' yourself. Your own marks apply either way.")
+    if robust_now != robust:
+        save_robust(robust_now)
+        st.rerun()
+    checked = learned["checked"]
+    # shown if the margin is far from what everything else predicts, or the fit has doubted it
+    odd = checked[(checked["surprise"] > 2.5) | (checked["auto_weight"] < 0.5)]
+    if odd.empty:
+        st.write("Every margin is within what the stopwatch's usual wobble would explain.")
+    else:
         st.write("These margins disagree strongly with everything else. Check the timing, "
                  "or re-race: one bad piece shouldn't decide a seat.")
-        st.dataframe(odd[["session", "piece", "boat", "crew_other", "actual_per_500",
-                          "expected_per_500"]].round(2).rename(
-                              columns={"boat": "boat against Boat 1", "crew_other": "that crew"}),
+        columns = ["session", "piece", "boat", "actual_per_500", "expected_per_500", "crew_other"]
+        if robust:
+            columns.insert(3, "auto_weight")       # before the long crew names, so it is in view
+            st.caption("**Automatic weight** is how much say the fit gave that piece: 1 is full, "
+                       "0.5 half, near 0 almost none. Every margin of one piece shares it, as "
+                       "they were all timed against Boat 1. It is on top of any 'check' or "
+                       "'void' you have marked, so voiding a bad run still removes it entirely.")
+        st.dataframe(odd[columns].round(2).rename(
+                         columns={"boat": "boat against Boat 1", "crew_other": "that crew",
+                                  "actual_per_500": "actual (s/500)",
+                                  "expected_per_500": "expected (s/500)",
+                                  "auto_weight": "automatic weight"}),
                      hide_index=True)
 
 # ---- How much more racing would settle each close call ------------------------
 @st.cache_data(show_spinner="Working out how much more racing each call needs...")
-def needs_cached(recorded, remembered, squad, pairs, roster, half_life, target):
+def needs_cached(recorded, remembered, squad, pairs, roster, half_life, target, robust):
     """pieces_needed, remembered between reruns: it refits the model and tries up to five
     rotations of four sessions, so it shouldn't repeat every time a slider moves."""
-    fitted = (fit_learning(recorded, squad, margins=remembered, half_life=half_life)
+    fitted = (fit_learning(recorded, squad, margins=remembered, half_life=half_life, robust=robust)
               if not (recorded.empty and remembered.empty) else None)
     return pieces_needed(fitted, recorded, remembered, squad, list(pairs), roster,
                          half_life=half_life, target=target)
@@ -209,7 +234,7 @@ elif roster is None:
             "so the amount of racing needed can't be estimated.")
 else:
     estimates = needs_cached(recorded, remembered, squad, tuple(near_pairs),
-                             (tuple(roster[0]), tuple(roster[1])), half_life, sure_enough)
+                             (tuple(roster[0]), tuple(roster[1])), half_life, sure_enough, robust)
 
     def settled_text(a, b):
         info = estimates[(a, b)]
