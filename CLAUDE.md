@@ -6,7 +6,9 @@ A Streamlit app that works out how fast each rower is from seat-racing margins.
 
 - `model.py` the fit; `recency.py` date weighting; `backtest.py` the half-life test
 - `session_design.py` plans a multi-boat session; `recording.py` the saved plan, recorded run by run
-- `gps.py` finds and times pieces in a phone's GPS track
+- `gps.py` finds and times pieces in a phone's GPS track; `gps_results.py` times every boat of a
+  piece over the same water and turns it into a pieces-table row (`scripts/wind_study.py` is why wind isn't modelled)
+- `selection_report.py` the coach's printable selection report, one page per side
 - `storage.py` the CSV/Sheets layer; `pages/` the screens; `tools/` odd jobs
 - `scripts/make_paper_figures.py` rebuilds the write-up's figures into `paper/figures/`
 
