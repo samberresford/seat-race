@@ -1,6 +1,6 @@
 """
 Smoke tests for scripts/make_paper_figures.py: the figures for the write-up still build, the
-same seeds still give the same numbers, and the headline result still holds.
+same seeds still give the same numbers, and the headline results still hold.
 
 Run them either way:
     python tests/test_paper_figures.py
@@ -74,6 +74,20 @@ def test_rotating_four_fours_leaves_tighter_comparisons_than_one_swap():
         swap = table.loc[(runs, "one-swap"), "median_range"]
         assert rotate < 0.8 * swap, f"{runs} runs: four 4s ±{rotate:.2f} v one-swap ±{swap:.2f} s/500"
         say(f"{runs} runs: four 4s ±{rotate:.2f} s/500 against one-swap ±{swap:.2f}")
+
+
+def test_the_designers_sessions_are_tighter_than_random_rotations():
+    """Figure 2's optimised bar: the session the Plan page's designer picks must leave every pair
+    raced and a narrower range than a typical random rotation of the same four 4s - otherwise the
+    search is not earning its keep. Even the quick run's small search (50 candidates) shows it."""
+    with tempfile.TemporaryDirectory() as out:
+        table = paper.figure_2(paper.QUICK["fig2"], out).set_index(["runs", "design"])
+    for runs in (8, 16):
+        designed = table.loc[(runs, paper.DESIGNED), "median_range"]
+        random = table.loc[(runs, "four 4s"), "median_range"]
+        assert designed < random, f"{runs} runs: designed ±{designed:.2f} v random ±{random:.2f} s/500"
+        assert table.loc[(runs, paper.DESIGNED), "pairs_never_opposite"] == 0
+        say(f"{runs} runs: designed four 4s ±{designed:.2f} s/500 against random ±{random:.2f}")
 
 
 # ---- Running them --------------------------------------------------------------------------

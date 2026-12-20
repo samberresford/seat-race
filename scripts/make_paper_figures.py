@@ -1,7 +1,7 @@
 """
 Rebuilds every figure for the write-up from simulations, so anyone can check the numbers.
 
-    python scripts/make_paper_figures.py              # the full run: a minute or two
+    python scripts/make_paper_figures.py              # the full run: about three minutes
     python scripts/make_paper_figures.py --quick      # a few seeds each: a smoke test, seconds
     python scripts/make_paper_figures.py --only 2,4   # just some of the figures
 
@@ -41,8 +41,8 @@ from backtest import compare_half_lives  # noqa: E402
 from model import (BOATS, difference_sd, fit_learning, gap_on_water,  # noqa: E402
                    schedule_covariance)
 from paper_plot import AQUA, BLUE, BLUES, ORANGE, Figure  # noqa: E402
-from session_design import (comparison_spread, crew_order, one_swap_schedule,  # noqa: E402
-                            rotation_schedule, same_side_pairs, unraced_pairs)
+from session_design import (comparison_spread, crew_order, design_session,  # noqa: E402
+                            one_swap_schedule, rotation_schedule, same_side_pairs, unraced_pairs)
 from simulate_season import drifting_season, hidden_scores  # noqa: E402
 
 FOURS, EIGHTS = "4- / 4+", "8+"
@@ -55,6 +55,10 @@ LANE_SPREAD = 1.0                # each boat's own lane/cox/rigging bias, second
 # the quick run only checks that every figure still builds.
 FULL = {"fig1": 200, "fig2": 200, "fig3": 30, "fig4": 500, "fig5": 10}
 QUICK = {"fig1": 3, "fig2": 6, "fig3": 2, "fig4": 6, "fig5": 2}
+# Figure 2's optimised sessions: (how many times the designer is run, how many candidate sessions
+# it searches each time). 2,000 is what the Plan page searches, so the full run shows the
+# sessions a coach would actually be given.
+DESIGNER = {"full": (20, 2000), "quick": (2, 50)}
 
 # The three designs compared. All use the same 16 athletes, every athlete racing every run, so
 # any difference is down to how the crews change between runs, not to who took part.
@@ -189,12 +193,21 @@ def figure_1(seeds, out):
 
 
 # ---- Figure 2: the uncertainty each design leaves on a comparison ----------------------------
-def figure_2(seeds, out):
+DESIGNED = "four 4s, designed"
+
+
+def figure_2(seeds, out, designer=DESIGNER["quick"]):
     """The 95% range on "is A quicker than B?" that each design leaves, before a stroke is rowed.
 
     This needs no margins at all: the error bars come from who raced whom (model.design and
     schedule_covariance explain why), so each design is scored on `seeds` random sessions of it,
-    over every same-side pair of the 16 athletes, at the app's noise of 0.5 s."""
+    over every same-side pair of the 16 athletes, at the app's noise of 0.5 s.
+
+    Beside the random sessions it shows what the Plan page's session designer would hand a coach:
+    `designer` is (runs of the designer, candidates each run searches). Each run builds that many
+    random four-4 rotations, keeps the one that leaves every pair raced at least once and the
+    tightest average range, and that kept session is scored here exactly like the random ones.
+    So the gap between the two four-4 bars is what the search adds on top of rotating at all."""
     squad = pretend_squad(rng_for(2, 0))
     stroke_side, bow_side = sides(squad)
     pairs = same_side_pairs(stroke_side, bow_side)
@@ -209,6 +222,16 @@ def figure_2(seeds, out):
                 rows.append({"runs": runs, "design": design, "seed": seed,
                              "mean_range": float(np.mean(ranges)),
                              "pairs_never_opposite": len(unraced_pairs(schedule, pairs))})
+        runs_of_designer, candidates = designer
+        for seed in range(runs_of_designer):
+            chosen = design_session(squad, stroke_side, bow_side, 4, FOURS, PIECE_LENGTH, runs=runs,
+                                    seed=int(rng_for(2, runs, 99, seed).integers(2 ** 31)),
+                                    candidates=candidates, baselines=1, noise=NOISE)
+            # the designer's own score is this figure's yardstick: the plain average of
+            # comparison_spread over every same-side pair, from schedule_covariance at NOISE
+            rows.append({"runs": runs, "design": DESIGNED, "seed": seed,
+                         "mean_range": chosen["mean_pm"],
+                         "pairs_never_opposite": len(chosen["unraced"])})
     raw = pd.DataFrame(rows)
     table = (raw.groupby(["runs", "design"], sort=False)
              .agg(median_range=("mean_range", "median"),
@@ -221,17 +244,22 @@ def figure_2(seeds, out):
 
     figure = Figure(title="How much each session design leaves undecided")
     panel = figure.panels[0]
-    width = 0.26
-    for d, (design, colour) in enumerate(zip(DESIGNS, (ORANGE, BLUE, AQUA))):
+    width = 0.2
+    # the designed four 4s sit next to the random ones, in a darker shade of the same blue
+    shown = [("one-swap", ORANGE, DESIGNS["one-swap"]),
+             ("four 4s", BLUE, DESIGNS["four 4s"] + " (random)"),
+             (DESIGNED, BLUES[3], f"four 4s, the designer's best of {designer[1]:,}"),
+             ("two 8s", AQUA, DESIGNS["two 8s"])]
+    for d, (design, colour, label) in enumerate(shown):
         part = table[table["design"] == design]
-        xs = [i + (d - 1) * width for i in range(len(part))]
-        panel.bars(xs, part["median_range"], colour, width, label=DESIGNS[design])
+        xs = [i + (d - 1.5) * width for i in range(len(part))]
+        panel.bars(xs, part["median_range"], colour, width, label=label)
         panel.error_bars(xs, part["p10"], part["p90"], "#191919")
     panel.xticks = ([0, 1], ["one session of 8 runs", "one session of 16 runs"])
-    panel.ylim = (0, max(table["p90"]) * 1.25)
+    panel.ylim = (0, max(table["p90"]) * 1.45)
     panel.ylabel = "95% range on a comparison (± s/500)"
-    panel.title = (f"median over {seeds} random sessions of each design, all same-side pairs; "
-                   f"whiskers = middle 80%")
+    panel.title = (f"median over {seeds} random sessions of each design and {designer[0]} designed "
+                   f"ones; all same-side pairs; whiskers = middle 80%")
     figure.save(os.path.join(out, "fig2_uncertainty_by_design.png"))
     return table
 
@@ -473,7 +501,8 @@ def main(argv=None):
     started = time.perf_counter()
     for number in wanted:
         began = time.perf_counter()
-        FIGURES[number](seeds[f"fig{number}"], out)
+        extra = {"designer": DESIGNER["quick" if args.quick else "full"]} if number == 2 else {}
+        FIGURES[number](seeds[f"fig{number}"], out, **extra)
         print(f"figure {number}: {time.perf_counter() - began:5.1f} s")
     print(f"all done in {time.perf_counter() - started:.1f} s; written to {out}")
     return out
