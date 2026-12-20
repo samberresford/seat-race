@@ -47,7 +47,7 @@ def to_time(s):
     return f"{int(s // 60)}:{s % 60:04.1f}"
 
 
-# short name for diagrams: "Elliott Lynch Warden" -> "Elliott L", but "Athlete 01" stays whole
+# short name for diagrams: "Firstname Middle Surname" -> "Firstname M", but "Athlete 01" stays whole
 def short_name(name):
     parts = name.split()
     if len(parts) == 1 or any(ch.isdigit() for ch in parts[1]):
