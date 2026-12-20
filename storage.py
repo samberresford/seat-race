@@ -31,6 +31,10 @@ PIECE_COLUMNS += ["boat3", "boat4", "margin3", "margin4"]
 # heading. Stored for a later look at wind; the model does not read them.
 PIECE_COLUMNS += ["source", "wind_speed", "wind_from", "heading1", "heading2", "heading3", "heading4"]
 SQUAD_COLUMNS = ["name", "side", "best_2k", "coach_rank"]
+# Other erg tests an athlete may have instead of (or as well as) a 2k, and when each was done.
+# Any of them may be blank; ergs.py turns whatever there is into an estimated 2k. Peak power
+# (watts) is kept but not used by the model.
+SQUAD_COLUMNS += ["best_5k", "best_30r20", "peak_power", "date_2k", "date_5k", "date_30r20"]
 
 # A result where the boats' times are long gone and only the margin survives: who beat whom, by
 # how many seconds, over what. "margin" is the change in the gap between the boats, which is

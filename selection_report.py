@@ -21,6 +21,7 @@ from datetime import date
 
 from model import BOATS, chance_faster, describe_confidence, gap_on_water, show_chance, to_seconds
 from session_design import STANDARD_RUNS
+from ergs import erg_splits
 
 SIDE_NAMES = {"S": "Stroke side", "B": "Bow side"}
 
@@ -49,7 +50,7 @@ def pieces_needed_text(info):
 def side_order(learned, squad, side):
     """One side's athletes, quickest first, ranked exactly as the Selection page ranks them: by
     estimated speed on the water, -erg_weight x split + boat-moving score."""
-    split = dict(zip(squad["name"], squad["best_2k"].apply(to_seconds) / 4))
+    split = erg_splits(squad)
     erg_weight = learned["erg_weight"] if learned else 1.0
     scores = (dict(zip(learned["scores"]["athlete"], learned["scores"]["boat_moving"]))
               if learned else {})
@@ -75,7 +76,7 @@ def report_data(learned, squad, boat_class, half_life, needs=None, squad_name="S
     ranges say how little that is worth). `needs` is pieces_needed's answer for the pairs around
     the cut-off, or None if it couldn't be worked out (too small a squad for a rotation).
     `target` is the confidence the coach asks for before calling a seat."""
-    split = dict(zip(squad["name"], squad["best_2k"].apply(to_seconds) / 4))
+    split = erg_splits(squad)
     seats = BOATS[boat_class] // 2
     rowed = (dict(zip(learned["scores"]["athlete"], learned["scores"]["races"]))
              if learned else {})
