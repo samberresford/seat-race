@@ -38,7 +38,7 @@ Crew selection usually leans on erg scores plus a coach's eye for technique. Erg
 
 ## Tested
 
-`pytest tests -q` runs 89 automated checks, and **GitHub Actions runs them on every push and pull request**. A wrong score here sends the wrong person to the bank. The tests run on made-up data where the right answer is known: `simulate_season.py` builds a pretend season with hidden scores and lane biases, and the fit recovers the scores with a correlation of about 0.95. They also check that:
+`pytest tests -q` runs 90 automated checks, and **GitHub Actions runs them on every push and pull request**. A wrong score here sends the wrong person to the bank. The tests run on made-up data where the right answer is known: `simulate_season.py` builds a pretend season with hidden scores and lane biases, and the fit recovers the scores with a correlation of about 0.95. They also check that:
 
 - the session designer only builds sessions a coach could row, and its promised error bars are the ones the fit delivers;
 - a designed four-boat session recorded run by run on Enter Piece fits correctly, voids and crew corrections included;
@@ -54,7 +54,7 @@ Crew selection usually leans on erg scores plus a coach's eye for technique. Erg
 Every figure in the write-up is rebuilt from simulations of the made-up squad, with fixed seeds, so anyone gets the same numbers:
 
 ```
-python scripts/make_paper_figures.py           # about 30 seconds on a laptop
+python scripts/make_paper_figures.py           # about three minutes on a laptop
 python scripts/make_paper_figures.py --quick   # a few seeds each, a couple of seconds: checks it all still builds
 ```
 
@@ -63,7 +63,7 @@ The full run writes a PNG for each figure into `paper/figures/`, and beside it a
 | Figure | What it shows |
 |---|---|
 | 1 | How close the fitted speeds get to the true ones as pieces are added: one pair swapping at a time against half of each crew rotating, both in four 4s, averaged over 200 simulated squads with the middle 80% shaded |
-| 2 | The 95% range left on a comparison by one-swap, four 4s rotating and two 8s rotating, for one session of 8 and of 16 runs. Worked out from the line-ups alone, so it needs no simulated margins |
+| 2 | The 95% range left on a comparison by one-swap, four 4s rotating at random, the session designer's optimised four 4s (the best of 2,000, as on the Plan page) and two 8s rotating, for one session of 8 and of 16 runs. Worked out from the line-ups alone, so it needs no simulated margins |
 | 3 | The half-life test on twelve-week seasons, one where four athletes improve and one where nobody changes |
 | 4 | Calibration: how often the true score, and the true gap between two athletes, lands inside the model's own 50% to 99% ranges |
 | 5 | How many pieces of four 4s it takes to be 90% sure who is quicker, by the true gap between them and the noise in a margin |
