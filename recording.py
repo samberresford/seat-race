@@ -248,3 +248,28 @@ def relabel(pieces, old, new):
     moved = pieces.copy()
     moved.loc[moved["session"].astype(str) == str(old), "session"] = new
     return moved.sort_values(["session", "piece"], kind="stable").reset_index(drop=True)
+
+
+# ---- Stopping a double tap from saving twice ------------------------------------------------
+def save_fingerprint(session, crews, margins):
+    """What makes one save the same as another: the session, every crew and every margin.
+
+    The piece number is left out on purpose: a piece entered by hand is numbered one after the
+    last saved, so a second tap on Save would otherwise look like a new piece and be saved again
+    as the next number."""
+    return (str(session), tuple(tuple(crew) for crew in crews),
+            tuple(sorted((int(boat), round(float(m), 1)) for boat, m in margins.items())))
+
+
+def is_double_tap(last, fingerprint, now, window=30.0):
+    """True if this save repeats the last one (same fingerprint) within `window` seconds.
+
+    `last` is (fingerprint, time in seconds) of the previous save, or None. With cold, wet
+    fingers on a phone in a launch, a tap can easily land twice; two identical results from
+    the same session half a minute apart are far more likely a double tap than a real dead
+    heat repeated exactly, and if they really were, the coach can save it again after the
+    window or change a tenth."""
+    if not last:
+        return False
+    before, when = last
+    return before == fingerprint and 0 <= now - when < window
