@@ -42,12 +42,12 @@ Crew selection usually leans on erg scores plus a coach's eye for technique. Erg
 | **Squad** | Athletes, sides and best 2ks, plus the current order on the water |
 | **Plan** | Two ways to plan. Two boats swapping one athlete at a time, with the swaps a coach would want (close calls, seats on the line) in an order athletes can't predict. Or a whole **multi-boat session**: 2-4 boats, everyone racing every run, designed so its results come out as tight as possible |
 | **Enter Piece** | On the launch, a saved plan comes up run by run with every boat's crew filled in, so the coach only types each boat's time. A run can be marked void, and a crew corrected if someone sat in the wrong boat |
-| **Selection** | Who's in, the **chance** each athlete is quicker than the next, **how many more pieces** would settle each close call, and which results look wrong |
+| **Selection** | Who's in, the **chance** each athlete is quicker than the next, **how many more pieces** would settle each close call, which results look wrong, and a one-page printable report per side for the coaches |
 | **Results** | Every head-to-head between two athletes, including old results that survive only as a margin |
 | **Learning** | What the model has learned: how much ergs explain, each athlete's boat-moving score with a 95% range, and each stroke's effect |
 | **Access** | For the admin: each squad's password in the club version |
 | **Half life** | Tests, on your own racing, how fast old results should fade |
-| **GPS pieces** | Finds and times the pieces in a phone's GPS track (Gpx2go or GPSLogger), optionally between two fixed points on the course, and sets boats side by side. Shown only, not saved yet |
+| **GPS pieces** | Finds and times the pieces in a phone's GPS track (Gpx2go or GPSLogger), optionally between two fixed points on the course, and sets boats side by side. Once every boat of a piece is matched to its crew, times each boat over the same water and saves the margins as results, marked as from GPS, after a confirm button. The wind from a forecast can be stored with them |
 
 ## How it works
 
@@ -99,7 +99,7 @@ The figures are drawn with Pillow, which comes with Streamlit, so there is nothi
 - **The public demo** runs on a made-up squad ("Athlete 01" to "Athlete 16"), and each visitor gets a private copy that vanishes when the tab closes.
 - **The club version** saves to a private Google Sheet. Each squad signs in with its own password and only sees its own athletes.
 - **Nothing real goes on GitHub.** The club's files (names, ergs, results, imported seasons, the Google key, passwords) are gitignored. A guard script runs from git's pre-commit hook and from Claude Code's hook, and refuses any commit that would include one of them.
-- **GPS tracks never leave memory.** A track shows where people were, so uploads are never saved to disk, and the guard refuses any `.gpx`, `.fit` or GPS CSV file.
+- **GPS tracks never leave memory.** A track shows where people were, so uploads are never saved to disk, and the guard refuses any `.gpx`, `.fit` or GPS CSV file. Only the margins, the length of water, each boat's heading and the wind are saved.
 - **Imported history stays on the laptop.** `SEAT_RACE_DATA=some/folder streamlit run app.py` reads a folder of files and never opens Google Sheets.
 
 ## Run it yourself
