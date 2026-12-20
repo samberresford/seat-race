@@ -20,9 +20,13 @@ import pandas as pd
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
 os.chdir(ROOT)
 
-from model import _t_scale, fit_learning, robust_weight  # noqa: E402
+import make_paper_figures as paper  # noqa: E402
+from model import (_robust_inflation, _t_scale, _t_widening, fit_learning,  # noqa: E402
+                   gap_on_water, robust_weight)
+from session_design import crew_order, same_side_pairs  # noqa: E402
 from simulate_season import drifting_season, hidden_scores  # noqa: E402
 
 SAID = []
@@ -153,6 +157,51 @@ def test_the_robust_error_bars_still_mean_95_percent():
     assert 0.92 < robust < 0.99, f"{robust:.1%} of true scores inside the robust 95% range"
     assert abs(robust - plain) < 0.02, f"robust {robust:.1%} v plain {plain:.1%}"
     say(f"true score inside the 95% range: {robust:.1%} robust, {plain:.1%} plain, {count} athletes")
+
+
+def test_comparisons_mean_95_percent_without_widening_single_scores():
+    """"A is quicker than B by x, give or take y" is what picks a crew, so its 95% range must hold
+    the true gap 95% of the time. Figure 4's own racing (two sessions of four 4s, stroke effects
+    and lane biases included), on squads figure 4 never sees: every same-side gap should be
+    inside its 95% range about 95% of the time. It used to be 93%: the robust weights' own
+    wobble and the noise being measured rather than known were both left out of the ranges.
+    Single scores must stay honest too, not made safe by being made too wide."""
+    pairs_in, pairs, scores_in, scores = 0, 0, 0, 0
+    for seed in range(300):
+        rng = paper.rng_for(99, seed)
+        squad = paper.pretend_squad(rng)
+        sessions = [paper.race([[crew_order(boat) for boat in run]
+                                for run in paper.build_schedule("four 4s", squad, 8, rng)],
+                               squad, rng, f"Sim {number}") for number in (1, 2)]
+        learned = fit_learning(pd.concat(sessions, ignore_index=True), squad)
+        truth = squad.set_index("name")["true_boat_moving"]
+        split = learned["split"]
+        for a, b in same_side_pairs(*paper.sides(squad)):
+            gap, sd = gap_on_water(learned, split, a, b)
+            true_gap = -(split[a] - split[b]) + truth[a] - truth[b]
+            pairs_in += abs(gap - true_gap) <= 1.96 * sd
+            pairs += 1
+        found = learned["scores"].set_index("athlete")
+        scores_in += int(((found["boat_moving"] - truth[found.index]).abs() <= found["plus_minus"]).sum())
+        scores += len(found)
+    pair_rate, score_rate = pairs_in / pairs, scores_in / scores
+    assert 0.94 <= pair_rate <= 0.96, f"{pair_rate:.1%} of true gaps inside the 95% range"
+    assert 0.94 <= score_rate <= 0.96, f"{score_rate:.1%} of true scores inside the 95% range"
+    say(f"inside the 95% range: {pair_rate:.1%} of {pairs} same-side gaps, "
+        f"{score_rate:.1%} of {scores} scores")
+
+
+def test_the_error_bar_corrections_are_the_right_size():
+    """The two corrections on their own: the widening for a measured noise matches Student's t
+    (2.228 at 10 spare rows, 2.064 at 24, against 1.96 for a known noise), and the robust fit's
+    real wobble is a few percent above what the plain formula says, never below."""
+    assert abs(_t_widening(10) * 1.959964 - 2.228) < 0.003
+    assert abs(_t_widening(24) * 1.959964 - 2.064) < 0.002
+    assert _t_widening(1e6) < 1.0001
+    for size in (1, 3, 7):
+        assert 1.04 < _robust_inflation(size) < 1.12, (size, _robust_inflation(size))
+    say(f"t widening at 24 spare rows {_t_widening(24):.3f}; robust inflation for 3 margins "
+        f"{_robust_inflation(3):.3f}")
 
 
 def test_the_weight_formula_behaves():

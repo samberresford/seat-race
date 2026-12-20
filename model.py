@@ -26,9 +26,9 @@ TECH_SPREAD = 1.5
 # happens, so one crab or one steering mistake drags the whole fit towards it. A Student-t with
 # a few degrees of freedom says such a margin is rare but possible, and gives it little say
 # instead. Smaller numbers distrust odd margins more; very large ones turn back into the bell
-# curve. 6 is a middle way: on clean data the scores are only about 3% less precise than the bell
-# curve's (worked out for normal noise), while a margin 15 s off over 1000 m - thirty
-# noise-widths - keeps under 1% of its say. See robust_weight below.
+# curve. 6 is a middle way: on clean data the scores are only about 4% less precise than the bell
+# curve's (8% in variance, worked out for normal noise; see _robust_inflation), while a margin
+# 15 s off over 1000 m - thirty noise-widths - keeps under 1% of its say. See robust_weight below.
 ROBUST_DF = 6.0
 
 # rough club men's boat speeds in metres per second (about a 6:00 8+, 6:40 4-, 7:20 2-)
@@ -569,6 +569,43 @@ def _t_scale(size, df=ROBUST_DF):
     return c2
 
 
+@functools.lru_cache(maxsize=None)
+def _robust_inflation(size, df=ROBUST_DF):
+    """How much more the robust fit's scores really wobble than the bell-curve error-bar formula
+    says, on clean data, for pieces of `size` margins. About 1.07 for one margin, 1.08 for three.
+
+    The robust weights average exactly 1 on clean data, so the usual formula (one piece = one
+    piece's worth of information) quotes the same error bars as the plain fit. But the robust
+    scores ARE a little less precise than the plain ones: every piece's weight is itself read
+    off that piece's own miss, so a lucky piece gets a bit more say and an unlucky one a bit
+    less, and that extra choosing adds wobble the formula never sees. This is the standard
+    "sandwich" ratio for a fit like this, worked out once from a large fixed set of bell-curve
+    pieces (in noise-widths, so the noise itself drops out):
+
+        inflation = E[w] x E[w^2 q] / size / E[w - 2 w^2 q / (size x t-width^2 x (df + size))]^2
+
+    with q a piece's squared miss and w its weight. The fit divides each piece's say in the
+    error bars by it, so they widen by its square root (about 4%) and mean 95% again."""
+    q = (np.random.default_rng(0).normal(size=(200_000, size)) ** 2).sum(axis=1)
+    c2 = _t_scale(size, df)
+    w = (df + size) / (df + q / c2)
+    spread = float(np.mean(w * w * q)) / size
+    slope = float(np.mean(w - 2 * w * w * q / (size * c2 * (df + size))))
+    return float(np.mean(w)) * spread / slope ** 2
+
+
+def _t_widening(spare, z=1.959964):
+    """How much wider a 95% range has to be because the noise is measured from only `spare`
+    rows' worth of leftovers, rather than known. With 24 spare rows the noise estimate is itself
+    about 15% uncertain, and allowing for that turns 1.96 noise-widths into 2.06 (Student's t
+    distribution). This is the usual Cornish-Fisher series for Student's t, good to 0.001 from
+    5 spare rows up, so no statistics library is needed. Ranges at other levels come out right
+    too (checked in figure 4): the extra width matters most for the 95% and 99% ranges."""
+    nu = max(spare, 2.0)
+    t = z + (z ** 3 + z) / (4 * nu) + (5 * z ** 5 + 16 * z ** 3 + 3 * z) / (96 * nu ** 2)
+    return t / z
+
+
 def robust_weight(squared_miss, size, df=ROBUST_DF):
     """The automatic weight, between 0 and about 1 + size/df, of a piece whose margins miss the
     fit by `squared_miss` noise-widths squared in all (`size` margins in the piece).
@@ -724,10 +761,25 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
             auto = fresh
             noise, coef, cov = settle_noise(noise)
 
+    # The error bars. The scores are settled; what's left is to say honestly how sure they are.
+    # Two things make the formula above slightly over-confident, and both widen comparisons more
+    # than single scores, which lean partly on the prior (that's why only comparisons fell short):
+    #   * the robust weights are chosen from the data itself, which adds wobble the formula
+    #     doesn't see, so in the error bars each piece's say is divided by _robust_inflation;
+    #   * the noise is measured, not known: with ~24 spare rows it is itself ~15% uncertain, so
+    #     the ranges are worked out at a noise widened by _t_widening. Not when there were too few
+    #     rows to measure it at all - then it is the starting guess, and widening it means nothing.
+    # The noise the fit reports stays the plain measurement; the widened one is "range_noise".
+    bar_say = auto / np.array([_robust_inflation(int(k)) for k in size_of]) if robust else auto
+    leverage = auto * np.einsum("ij,jk,ik->i", X, cov, X) / noise ** 2
+    spare = float(np.sum(recency * (1.0 - leverage)))
+    range_noise = noise * (_t_widening(spare) if len(rows) >= 10 and spare >= 2 else 1.0)
+    cov = np.linalg.inv(X.T @ (bar_say[:, None] * X) / range_noise ** 2 + np.diag(precision))
+
     se = np.sqrt(np.diag(cov))
     weighted_blocks, start = [], 0
     for block in blocks:
-        weighted_blocks.append([dict(row, weight=row["weight"] * auto[start]) for row in block])
+        weighted_blocks.append([dict(row, weight=row["weight"] * bar_say[start]) for row in block])
         start += len(block)
     rowed = {name: 0 for name in names}
     for block in blocks:
@@ -781,15 +833,17 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
     return {
         "erg_weight": coef[0], "erg_weight_pm": 1.96 * se[0],
         "erg_share": erg_part / (erg_part + tech_part) if erg_part + tech_part else 1.0,
-        "noise": noise, "results_used": len(rows), "scores": scores, "strokes": stroke_scores,
+        "noise": noise, "range_noise": range_noise,
+        "results_used": len(rows), "scores": scores, "strokes": stroke_scores,
         "checked": checked, "offsets": offset_table, "pieces_used": from_pieces,
         "margins_used": len(blocks) - from_pieces,
         # what the probability and planning functions need: every coefficient with its covariance,
         # and which column belongs to whom (column 0 is the erg weight)
         "coef": coef, "cov": cov, "at": built["at"], "split": split,
         "half_life": half_life, "recency": fade, "robust": bool(robust),
-        # the pieces as the fit finally weighed them, automatic weights included, so a planner
-        # adding pieces on top (schedule_covariance's `already`) starts from this very fit
+        # the pieces as the error bars weigh them (robust weights and _robust_inflation included),
+        # so a planner adding pieces on top (schedule_covariance's `already`, at range_noise)
+        # starts from this very fit's covariance
         "blocks": weighted_blocks,
     }
 

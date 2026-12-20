@@ -143,8 +143,10 @@ def test_the_predicted_error_bars_are_the_ones_the_fit_produces():
         rows.append(row)
     # robust=False: the planner prices the plain fit, since it can't know in advance which future
     # piece the robust fit will doubt. On clean racing the two differ by a few percent at most.
+    # range_noise is the noise the fit's error bars are worked out at (the measured noise, a little
+    # widened because it is only measured): the same equations at the same noise must agree
     out = fit_learning(pd.DataFrame(rows), squad, robust=False)
-    cov, at = schedule_covariance(crews, squad, FOURS, 1000, noise=out["noise"])
+    cov, at = schedule_covariance(crews, squad, FOURS, 1000, noise=out["range_noise"])
 
     scores = out["scores"].set_index("athlete")
     worst = 0.0

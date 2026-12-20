@@ -55,7 +55,7 @@ That is how the club's own imported history is looked at, so point it at a folde
 pytest tests -q
 ```
 
-Ninety checks. Eleven in `tests/test_model.py` that the fit recovers scores
+Ninety-two checks. Eleven in `tests/test_model.py` that the fit recovers scores
 it was given, agrees with the old single-swap model, puts fours and eights on
 one scale, estimates its own noise, and reads a result remembered only as a
 margin as exactly the race it came from; seven in `tests/test_storage.py` on
@@ -79,11 +79,12 @@ are found with the right durations and splits, that unsure points are dropped, t
 time the same water whatever the start, and that the guard refuses GPS tracks; four in
 `tests/test_paper_figures.py` that every paper figure still builds in `--quick` mode, that the
 same seeds give the same numbers, that rotating four 4s still beats one swap, and that the
-designer's optimised sessions beat random rotations; seven in
+designer's optimised sessions beat random rotations; nine in
 `tests/test_robust.py` that one piece 15 s out barely moves the robust scores or the noise while
 it drags the plain fit, that the bad piece gets almost no weight and is still shown, that clean
 racing comes out nearly unchanged, that a voided run is still gone entirely, and that the robust
-95% ranges still hold the truth 95% of the time. Each file also
+95% ranges still hold the truth 95% of the time, for comparisons between two athletes as well as
+for single scores. Each file also
 runs on its own as a script. Fix a failure before committing —
 a wrong score here sends the wrong person to the bank.
 
