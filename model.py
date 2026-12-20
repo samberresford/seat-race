@@ -628,6 +628,15 @@ def robust_weight(squared_miss, size, df=ROBUST_DF):
     return (df + size) / (df + np.asarray(squared_miss) / narrower)
 
 
+def _row_quadratic(X, cov):
+    """x_i' cov x_i for every row x_i of X: how much of row i's own value the fit already
+    explains (its leverage, before the noise and weights are put in). Worked out as the row-wise
+    sum of (X @ cov) * X, which is the same number as np.einsum("ij,jk,ik->i", X, cov, X) but
+    lets the fast matrix-multiply routines do the work: the einsum form was most of the time a
+    refit took."""
+    return np.sum((X @ cov) * X, axis=1)
+
+
 def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, noise=0.5,
                  margins=None, half_life=None, robust=True):
     """Learn from every recorded piece how much each athlete moves a boat beyond their erg,
@@ -720,7 +729,7 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
             # almost to nothing, adds almost nothing to the noise either - and is divided by how
             # much narrower the Student-t runs than the noise, so the answer is still the wobble
             # of one good margin, on the same scale as the plain fit's.
-            leverage = auto * np.einsum("ij,jk,ik->i", X, cov, X) / noise ** 2
+            leverage = auto * _row_quadratic(X, cov) / noise ** 2
             spare = float(np.sum(recency * (1.0 - leverage)))
             if len(rows) < 10 or spare < 2:
                 break                                    # too little data: keep the starting noise
@@ -752,7 +761,7 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
             #     row (see settle_noise), because a leftover is always a little smaller than the
             #     row's real error. Without this every piece looks a little too good, gets a
             #     weight a little above 1, and the noise came out about 12% too high on clean data.
-            leverage = auto * np.einsum("ij,jk,ik->i", X, cov, X) / noise ** 2
+            leverage = auto * _row_quadratic(X, cov) / noise ** 2
             room = np.maximum(1.0 - leverage, 1e-6)
             miss = np.bincount(piece_of, weights=resid ** 2 / (recency * room), minlength=len(blocks))
             fresh = robust_weight(miss[piece_of] / noise ** 2, size_of)
@@ -771,7 +780,7 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
     #     rows to measure it at all - then it is the starting guess, and widening it means nothing.
     # The noise the fit reports stays the plain measurement; the widened one is "range_noise".
     bar_say = auto / np.array([_robust_inflation(int(k)) for k in size_of]) if robust else auto
-    leverage = auto * np.einsum("ij,jk,ik->i", X, cov, X) / noise ** 2
+    leverage = auto * _row_quadratic(X, cov) / noise ** 2
     spare = float(np.sum(recency * (1.0 - leverage)))
     range_noise = noise * (_t_widening(spare) if len(rows) >= 10 and spare >= 2 else 1.0)
     cov = np.linalg.inv(X.T @ (bar_say[:, None] * X) / range_noise ** 2 + np.diag(precision))
