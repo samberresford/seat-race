@@ -142,7 +142,7 @@ def test_more_racing_only_ever_narrows_the_doubt():
     roster = rotation_roster(squad, pairs, closeness)
     schedule = rotation_schedule(roster[0], roster[1], 4, 4, 16, np.random.default_rng(3))
     crews = [[crew_order(b) for b in run] for run in schedule]
-    old = read_blocks(pieces, NO_MARGINS, split)[0]
+    old = learned["blocks"]          # the rowed pieces as the fit weighed them, robust weights included
     last = None
     for k in (0, 4, 8, 16):
         if k == 0:

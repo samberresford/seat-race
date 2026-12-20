@@ -20,6 +20,7 @@ saved_plan.json
 must_race.json
 need_racing.json
 half_life.json
+robust_fit.json
 
 .DS_Store
 __pycache__/

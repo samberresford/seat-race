@@ -9,8 +9,8 @@ from model import (BOATS, TECH_SPREAD, fit_learning, load_results, opposing_piec
                    short_name, to_seconds)
 from recording import load_plan, make_plan, multi_boat_plan
 from session_design import check_entry, crew_order, design_session
-from storage import (load_half_life, load_json, load_margins, load_pieces, load_squad, require_password,
-                     save_json)
+from storage import (load_half_life, load_json, load_margins, load_pieces, load_robust, load_squad,
+                     require_password, save_json)
 
 require_password()
 
@@ -43,7 +43,8 @@ split = dict(zip(squad["name"], squad["best_2k"].apply(to_seconds) / 4))
 # Before any results it's just the erg; the learning model adds each athlete's boat-moving score.
 recorded = load_pieces()
 remembered = load_margins()
-learned = (fit_learning(recorded, squad, margins=remembered, half_life=load_half_life())
+learned = (fit_learning(recorded, squad, margins=remembered, half_life=load_half_life(),
+                        robust=load_robust())
            if not (recorded.empty and remembered.empty) else None)
 # "have these two raced?" is answered by head-to-heads from consecutive single-swap pieces, and
 # by the older results that are remembered only as a margin - both are a race between two named

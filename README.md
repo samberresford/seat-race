@@ -33,18 +33,20 @@ Crew selection usually leans on erg scores plus a coach's eye for technique. Erg
 - **Sessions designed before they're rowed.** How precise a session's results will be depends only on who races whom, not on the margins. So the Plan page tries a few thousand valid line-ups and keeps the best. On the made-up squad, four 4s rotating over eight runs gives a 95% range of **1.6 s/500** on a comparison, against **3.2 s/500** for one swap at a time with the same athletes, boats and number of runs: half the uncertainty.
 - **How sure, and how much more racing.** For any two athletes, the Selection page gives the chance one is genuinely quicker, from the fit's full covariance. For each pair on the selection line, it says how many more standard sessions would get them to 90% sure, or that they're too close to call. The multi-boat designer can then favour those pairs.
 - **Recent racing counts more.** Each result fades with age, by default to half its weight after 28 days and never below 5%, so an athlete who improved in November isn't held back by March. The date comes from the session's name. The half-life page replays your season, predicting each session from the ones before it, and shows which half-life predicts best, or says honestly that several can't be told apart yet.
+- **One bad piece can't decide a seat.** A crab or a steering mistake gives a margin far outside the stopwatch's usual wobble. Instead of assuming every margin wobbles like a bell curve, the fit assumes a Student-t, which allows the odd wild one, and works out from the racing itself how much to believe each piece: an ordinary piece keeps a weight near 1, a wild one falls towards 0. The Selection page lists each doubtful piece with its automatic weight, and has a switch to turn this off. A coach's own "check" and "void" marks still work on top.
 - **Old seasons too.** Most seat racing leaves only "A beat B by 1.4 s" in a notebook. Those results go into the same equations, halved, because a swap moves the gap between the boats by twice what the two athletes differ by. `tools/import_history.py` turns old spreadsheets into the app's tables: void runs are dropped, doubtful ones count half, and a 2k typed in by hand is never overwritten.
 
 ## Tested
 
-`pytest tests -q` runs 79 automated checks, and **GitHub Actions runs them on every push and pull request**. A wrong score here sends the wrong person to the bank. The tests run on made-up data where the right answer is known: `simulate_season.py` builds a pretend season with hidden scores and lane biases, and the fit recovers the scores with a correlation of about 0.95. They also check that:
+`pytest tests -q` runs 86 automated checks, and **GitHub Actions runs them on every push and pull request**. A wrong score here sends the wrong person to the bank. The tests run on made-up data where the right answer is known: `simulate_season.py` builds a pretend season with hidden scores and lane biases, and the fit recovers the scores with a correlation of about 0.95. They also check that:
 
 - the session designer only builds sessions a coach could row, and its promised error bars are the ones the fit delivers;
 - a designed four-boat session recorded run by run on Enter Piece fits correctly, voids and crew corrections included;
 - GPS pieces are found with the right durations and splits on made-up tracks, and points the phone wasn't sure of are dropped;
 - the chance that one athlete is quicker than another matches a simulation of the same racing;
 - fading by age tracks improving athletes without distorting the noise estimate;
-- a result remembered only as a margin reads exactly as the race it came from, and an import drops void runs and never wipes a 2k typed in by hand.
+- a result remembered only as a margin reads exactly as the race it came from, and an import drops void runs and never wipes a 2k typed in by hand;
+- one piece 15 s out (a crab) barely moves the robust scores or the noise estimate, while it drags the plain fit by about a second.
 
 ## Keeping athlete data private
 

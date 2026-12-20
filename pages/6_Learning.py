@@ -5,8 +5,8 @@ import pandas as pd
 import streamlit as st
 from model import fit_learning
 from recency import MIN_RECENCY_WEIGHT, SEASON_DATES, session_date
-from storage import (MARGIN_COLUMNS, load_half_life, load_margins, load_pieces, load_squad,
-                     require_password, save_half_life)
+from storage import (MARGIN_COLUMNS, load_half_life, load_margins, load_pieces, load_robust,
+                     load_squad, require_password, save_half_life)
 
 require_password()
 
@@ -51,7 +51,7 @@ half_life = float(chosen) if fade_on else None
 if half_life != saved:
     save_half_life(chosen, fade_on)
 
-out = fit_learning(pieces, squad, margins=margins, half_life=half_life)
+out = fit_learning(pieces, squad, margins=margins, half_life=half_life, robust=load_robust())
 if out is None:
     st.info("None of the recorded pieces match athletes in the squad file.")
     st.stop()

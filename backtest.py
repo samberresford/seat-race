@@ -22,7 +22,8 @@ from model import design, fit_learning, margin_rows, piece_rows, to_seconds
 from recency import session_date
 
 
-def backtest_half_life(pieces, squad, margins=None, half_life=28.0, min_training_sessions=2):
+def backtest_half_life(pieces, squad, margins=None, half_life=28.0, min_training_sessions=2,
+                       robust=True):
     """How well a half-life predicts each session from the sessions before it.
 
     Sessions are taken in date order (the date is read from the session's label, see
@@ -35,6 +36,9 @@ def backtest_half_life(pieces, squad, margins=None, half_life=28.0, min_training
     lengths and boat counts are comparable) - smaller is better, and the best a perfect model
     could do is the noise itself. `sessions` lists each scored session's own miss. `rmse` is
     NaN if no session had enough history to be scored.
+
+    `robust` is passed to fit_learning: whether the fits that do the predicting down-weight
+    pieces that don't fit. The session being scored is always scored in full, wild pieces and all.
     """
     margins = margins if margins is not None else pd.DataFrame(columns=["session"])
     split = dict(zip(squad["name"], squad["best_2k"].apply(to_seconds) / 4))
@@ -54,7 +58,7 @@ def backtest_half_life(pieces, squad, margins=None, half_life=28.0, min_training
             continue
         learned = fit_learning(pieces[pieces_in.isin(earlier)], squad,
                                margins=margins[margins_in.isin(earlier)] if len(margins) else None,
-                               half_life=half_life)
+                               half_life=half_life, robust=robust)
         if learned is None:
             continue
         blocks = piece_rows(pieces[pieces_in == target], split)
@@ -107,7 +111,7 @@ def _session_miss(blocks, split, learned):
     return float(left @ left), len(left) - int(np.linalg.matrix_rank(offsets))
 
 
-def compare_half_lives(pieces, squad, margins=None, half_lives=(7, 14, 28, 56, 112, None)):
+def compare_half_lives(pieces, squad, margins=None, half_lives=(7, 14, 28, 56, 112, None), robust=True):
     """Backtest several half-lives on the same sessions and say which can be told apart.
 
     One row per half-life (None = no fading): `rmse` is the typical miss per margin in seconds,
@@ -118,7 +122,7 @@ def compare_half_lives(pieces, squad, margins=None, half_lives=(7, 14, 28, 56, 1
     reliably worse than the best - `distinguishable` is False - which is the honest reading when
     there are only a handful of sessions to judge by.
     """
-    runs = {h: backtest_half_life(pieces, squad, margins, half_life=h) for h in half_lives}
+    runs = {h: backtest_half_life(pieces, squad, margins, half_life=h, robust=robust) for h in half_lives}
     per = {h: r["sessions"].set_index("session") for h, r in runs.items() if r["scored"]}
     if not per:
         return pd.DataFrame(columns=["half_life", "rmse", "sessions", "behind_best", "behind_se",

@@ -1,7 +1,7 @@
 import pandas as pd
 import streamlit as st
 from model import fit_learning, on_water_order, to_seconds
-from storage import load_half_life, load_pieces, load_squad, save_squad
+from storage import load_half_life, load_pieces, load_robust, load_squad, save_squad
 
 st.title("Squad")
 st.caption("Who's in the squad, their side and their best 2k. Nobody types a technique score: "
@@ -47,7 +47,8 @@ if st.button("Save squad", type="primary"):
 # ---- On-water order ------------------------------------------------------------
 st.subheader("Order on the water")
 pieces = load_pieces()
-learned = fit_learning(pieces, squad, half_life=load_half_life()) if not pieces.empty else None
+learned = (fit_learning(pieces, squad, half_life=load_half_life(), robust=load_robust())
+           if not pieces.empty else None)
 st.write("Erg speed plus what seat racing has shown so far." if learned else
          "No seat racing yet, so this is the erg order. It updates as results come in.")
 order = on_water_order(squad, learned)

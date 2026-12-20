@@ -321,6 +321,18 @@ def save_half_life(days, on=True):
     save_json("half_life", {"days": float(days), "on": bool(on)})
 
 
+def load_robust():
+    """Whether the fit down-weights results that don't fit on its own (see model.fit_learning's
+    `robust`). On unless a coach has switched it off. One saved setting, like the half-life, so
+    every page ranks athletes the same way."""
+    saved = load_json("robust_fit")
+    return bool(saved.get("on", True)) if isinstance(saved, dict) else True
+
+
+def save_robust(on):
+    save_json("robust_fit", {"on": bool(on)})
+
+
 # ---- Accounts: one password per squad, at your club or another club --------------------
 ACCOUNT_COLUMNS = ["name", "salt", "hash", "created"]
 WORDS = ["catch", "drive", "finish", "feather", "square", "slide", "rigger", "gate", "blade", "spoon",
