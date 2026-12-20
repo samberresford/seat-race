@@ -6,7 +6,30 @@ A crew selection tool I built for the University of Exeter Boat Club (about 300 
 
 **Try the demo:** [seat-race-demo.streamlit.app](https://seat-race-demo.streamlit.app). It uses a made-up squad and a pretend season, so there's no real athlete data, and anything you change stays in your own browser tab. The app may take about 30 seconds to wake up.
 
-![The Plan page](screenshot.png)
+![The Plan page's multi-boat session designer: four 4s over eight runs, with a 95% range of 1.61 s/500 per comparison against 3.20 s/500 for one swap at a time](screenshot.png)
+
+<table>
+<tr>
+<td width="33%"><img src="docs/selection.png" alt="The Selection page: who's in on each side, with boat-moving scores and pieces rowed"></td>
+<td width="33%"><img src="docs/learning.png" alt="The Learning page: margins learned from, how much ergs explain, the noise per margin, and each athlete's boat-moving score with a 95% range"></td>
+<td width="33%"><img src="docs/gps-pieces.png" alt="The GPS pieces page finding three pieces in a made-up outing"></td>
+</tr>
+<tr>
+<td align="center"><b>Selection</b>: who's in, and how sure</td>
+<td align="center"><b>Learning</b>: scores with 95% ranges</td>
+<td align="center"><b>GPS pieces</b>: pieces found in a track</td>
+</tr>
+</table>
+
+## Try it in 2 minutes
+
+Open the [demo](https://seat-race-demo.streamlit.app) (give it about 30 seconds to wake up). Everything below uses the made-up squad and its pretend season, and nothing you do is kept.
+
+1. **Plan.** Open *Multi-boat session*, set **Boats** to 4, and add athletes until each side shows 8. Switch on **Design the session**. In a second or two it shows how tight this session's comparisons would be (about 1.6 s/500) against swapping one athlete at a time (about 3.2 s/500), and the run sheet. Press **Use this session** to save it.
+2. **Enter Piece.** The first run comes up with every boat's crew filled in. Type a time for each boat and save; the next run comes up.
+3. **Selection.** Pick the boat you're selecting for. You'll see who's in on each side, the chance each athlete is quicker than the next, and how many more pieces would settle each close call.
+4. **Learning.** Each athlete's boat-moving score: how much better or worse than their erg they move a boat, in seconds per 500 m, with a 95% range.
+5. **GPS pieces.** Leave *Try it with a made-up outing* on to see three pieces found and timed in two pretend boats' tracks.
 
 ## The problem
 
@@ -38,7 +61,7 @@ Crew selection usually leans on erg scores plus a coach's eye for technique. Erg
 
 ## Tested
 
-`pytest tests -q` runs 90 automated checks, and **GitHub Actions runs them on every push and pull request**. A wrong score here sends the wrong person to the bank. The tests run on made-up data where the right answer is known: `simulate_season.py` builds a pretend season with hidden scores and lane biases, and the fit recovers the scores with a correlation of about 0.95. They also check that:
+`pytest tests -q` runs 92 automated checks, and **GitHub Actions runs them on every push and pull request**. A wrong score here sends the wrong person to the bank. The tests run on made-up data where the right answer is known: `simulate_season.py` builds a pretend season with hidden scores and lane biases, and the fit recovers the scores with a correlation of about 0.95. They also check that:
 
 - the session designer only builds sessions a coach could row, and its promised error bars are the ones the fit delivers;
 - a designed four-boat session recorded run by run on Enter Piece fits correctly, voids and crew corrections included;
