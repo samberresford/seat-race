@@ -61,7 +61,7 @@ Crew selection usually leans on erg scores plus a coach's eye for technique. Erg
 
 ## Tested
 
-`pytest tests -q` runs 108 automated checks in about 13 seconds, and **GitHub Actions runs them all on every push and pull request**. While working, `pytest tests -q --skip-slow` leaves out the 13 slow statistical checks and takes about 2 seconds. A wrong score here sends the wrong person to the bank. The tests run on made-up data where the right answer is known: `simulate_season.py` builds a pretend season with hidden scores and lane biases, and the fit recovers the scores with a correlation of about 0.95. They also check that:
+`pytest tests -q` runs 117 automated checks in about 13 seconds, and **GitHub Actions runs them all on every push and pull request**. While working, `pytest tests -q --skip-slow` leaves out the 13 slow statistical checks and takes about 2 seconds. A wrong score here sends the wrong person to the bank. The tests run on made-up data where the right answer is known: `simulate_season.py` builds a pretend season with hidden scores and lane biases, and the fit recovers the scores with a correlation of about 0.95. They also check that:
 
 - the session designer only builds sessions a coach could row, and its promised error bars are the ones the fit delivers;
 - a designed four-boat session recorded run by run on Enter Piece fits correctly, voids and crew corrections included;
