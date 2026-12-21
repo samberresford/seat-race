@@ -1,11 +1,12 @@
 import os
+from datetime import date
 
 import numpy as np
 import pandas as pd
 import streamlit as st
 from model import fit_learning
 from recency import MIN_RECENCY_WEIGHT, SEASON_DATES, session_date
-from storage import (MARGIN_COLUMNS, load_half_life, load_margins, load_pieces, load_robust,
+from storage import (MARGIN_COLUMNS, current_backup, load_half_life, load_margins, load_pieces, load_robust,
                      load_squad, require_password, save_half_life)
 
 require_password()
@@ -126,3 +127,12 @@ else:
     if test_mode and "true_stroke" in truth:
         strokes = strokes.merge(truth[["athlete", "true_stroke"]], on="athlete", how="left")
     st.dataframe(strokes.round(2), hide_index=True)
+
+# ---- A backup -------------------------------------------------------------------
+st.subheader("Keep a backup")
+st.caption("Everything this squad has entered - pieces, older margins, the squad list and the "
+           "saved plan - as one zip of spreadsheet files, to keep on your own computer. It holds "
+           "real names and results, so keep it somewhere private.")
+st.download_button("Download a backup", current_backup(),
+                   file_name=f"seat-race-backup-{date.today().isoformat()}.zip",
+                   mime="application/zip")

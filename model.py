@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from recency import recency_weights
+from ergs import erg_doubts, erg_splits
 
 
 # seats in each boat class
@@ -61,11 +62,13 @@ def on_water_order(squad, learned):
     erg_weight = learned["erg_weight"] if learned else 1.0
     known = learned["scores"].set_index("athlete") if learned else None
     table = squad[["name", "side", "best_2k"]].copy()
+    split = erg_splits(squad)
+    table = table[table["name"].isin(split)]             # nobody without a usable erg test
     table["boat_moving"] = table["name"].map(known["boat_moving"]).fillna(0.0) if known is not None else 0.0
     unraced = 1.96 * TECH_SPREAD              # what the fit gives someone it knows nothing about
     table["plus_minus"] = table["name"].map(known["plus_minus"]).fillna(unraced) if known is not None else unraced
     table["races"] = table["name"].map(known["races"]).fillna(0).astype(int) if known is not None else 0
-    table["on_water"] = -erg_weight * table["best_2k"].apply(to_seconds) / 4 + table["boat_moving"]
+    table["on_water"] = -erg_weight * table["name"].map(split) + table["boat_moving"]
     return table.sort_values("on_water", ascending=False)
 
 
@@ -392,7 +395,7 @@ def _whitener(size):
     return vectors @ np.diag(values ** -0.5) @ vectors.T
 
 
-def design(blocks, split, tech_spread=TECH_SPREAD, stroke_spread=1.0):
+def design(blocks, split, tech_spread=TECH_SPREAD, stroke_spread=1.0, extra=None):
     """Turn measurement rows into the left-hand side of the equations the fit solves.
 
     `blocks` is what piece_rows and margin_rows return - measurement rows grouped by piece, or
@@ -407,8 +410,14 @@ def design(blocks, split, tech_spread=TECH_SPREAD, stroke_spread=1.0):
     pontoon: that is what schedule_covariance below, and the session designer on the Plan page,
     are for. Keeping the matrix in one function is what stops the planner and the fit drifting
     apart - a planner with its own copy of this would quietly start scoring a different model.
+
+    `extra` is {name: s/500} for athletes whose erg split is only an estimate (a 5k or a 30r20
+    turned into a 2k, see ergs.py). Their starting range is widened to
+    sqrt(tech_spread^2 + extra^2): an athlete's ability is erg weight x split + boat-moving, so
+    an error in the split lands in the boat-moving score, and the prior on it has to allow for it.
     """
     rows = [row for block in blocks for row in block]
+    extra = extra or {}
 
     # everyone who rowed, and everyone we can separate a stroke effect for: that needs an athlete
     # seen both stroking and not stroking, otherwise their stroking and their boat-moving score
@@ -460,7 +469,8 @@ def design(blocks, split, tech_spread=TECH_SPREAD, stroke_spread=1.0):
     # The fit is still safe without one, because each offset covers its own pieces and no other
     # column can stand in for it.
     precision = np.concatenate(([1 / 0.5 ** 2],
-                               np.full(len(names), 1 / tech_spread ** 2),
+                               np.array([1 / (tech_spread ** 2 + extra.get(n, 0.0) ** 2)
+                                         for n in names]),
                                np.full(len(strokes), 1 / stroke_spread ** 2),
                                np.zeros(len(offsets))))
     prior_mean = np.zeros(width)
@@ -506,7 +516,7 @@ def schedule_covariance(schedule, squad, boat_class, piece_length, noise=0.5,
       * `session_length` splits the schedule into separate sessions of that many runs, each with
         its own free offsets, the way separate days on the water would have.
     """
-    split = dict(zip(squad["name"], squad["best_2k"].apply(to_seconds) / 4))
+    split = erg_splits(squad)
     rows = []
     for number, run in enumerate(schedule, start=1):
         label = session if not session_length else f"{session} {1 + (number - 1) // session_length}"
@@ -529,7 +539,7 @@ def schedule_covariance(schedule, squad, boat_class, piece_length, noise=0.5,
             old_pieces, old_margins, old_half_life = already
             already, _, _ = read_blocks(old_pieces, old_margins, split, old_half_life)
         blocks = already + blocks         # `already` may also be blocks read earlier, to save time
-    built = design(blocks, split, tech_spread, stroke_spread)
+    built = design(blocks, split, tech_spread, stroke_spread, extra=erg_doubts(squad))
     # Every athlete in the schedule must have ended up with a column, or the covariance that
     # comes back is quietly about a different session than the one asked about. piece_rows drops
     # a boat whose names it doesn't recognise, so a crew given in the wrong shape, or a name not
@@ -628,6 +638,15 @@ def robust_weight(squared_miss, size, df=ROBUST_DF):
     return (df + size) / (df + np.asarray(squared_miss) / narrower)
 
 
+def _row_quadratic(X, cov):
+    """x_i' cov x_i for every row x_i of X: how much of row i's own value the fit already
+    explains (its leverage, before the noise and weights are put in). Worked out as the row-wise
+    sum of (X @ cov) * X, which is the same number as np.einsum("ij,jk,ik->i", X, cov, X) but
+    lets the fast matrix-multiply routines do the work: the einsum form was most of the time a
+    refit took."""
+    return np.sum((X @ cov) * X, axis=1)
+
+
 def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, noise=0.5,
                  margins=None, half_life=None, robust=True):
     """Learn from every recorded piece how much each athlete moves a boat beyond their erg,
@@ -665,7 +684,7 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
     Scores start at 0 and only move away when the pieces back it up (a ridge prior).
     All numbers are in seconds per 500 m for one rower, so 8s, 4s and 2s compare.
     """
-    split = dict(zip(squad["name"], squad["best_2k"].apply(to_seconds) / 4))
+    split = erg_splits(squad)
     blocks, from_pieces, fade = read_blocks(pieces, margins, split, half_life)
     rows = [row for block in blocks for row in block]
     if not rows:
@@ -673,7 +692,8 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
     recency = np.array([row["recency"] for row in rows])
     # the equations themselves (matrix, columns and priors) come from design(), which knows
     # nothing about the margins; all that is left to do here is the right-hand side
-    built = design(blocks, split, tech_spread, stroke_spread)
+    extra = erg_doubts(squad)
+    built = design(blocks, split, tech_spread, stroke_spread, extra=extra)
     X, names, strokes, offsets = built["X"], built["names"], built["strokes"], built["offsets"]
     precision, prior_mean = built["precision"], built["prior_mean"]
 
@@ -720,7 +740,7 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
             # almost to nothing, adds almost nothing to the noise either - and is divided by how
             # much narrower the Student-t runs than the noise, so the answer is still the wobble
             # of one good margin, on the same scale as the plain fit's.
-            leverage = auto * np.einsum("ij,jk,ik->i", X, cov, X) / noise ** 2
+            leverage = auto * _row_quadratic(X, cov) / noise ** 2
             spare = float(np.sum(recency * (1.0 - leverage)))
             if len(rows) < 10 or spare < 2:
                 break                                    # too little data: keep the starting noise
@@ -752,7 +772,7 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
             #     row (see settle_noise), because a leftover is always a little smaller than the
             #     row's real error. Without this every piece looks a little too good, gets a
             #     weight a little above 1, and the noise came out about 12% too high on clean data.
-            leverage = auto * np.einsum("ij,jk,ik->i", X, cov, X) / noise ** 2
+            leverage = auto * _row_quadratic(X, cov) / noise ** 2
             room = np.maximum(1.0 - leverage, 1e-6)
             miss = np.bincount(piece_of, weights=resid ** 2 / (recency * room), minlength=len(blocks))
             fresh = robust_weight(miss[piece_of] / noise ** 2, size_of)
@@ -771,7 +791,7 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
     #     rows to measure it at all - then it is the starting guess, and widening it means nothing.
     # The noise the fit reports stays the plain measurement; the widened one is "range_noise".
     bar_say = auto / np.array([_robust_inflation(int(k)) for k in size_of]) if robust else auto
-    leverage = auto * np.einsum("ij,jk,ik->i", X, cov, X) / noise ** 2
+    leverage = auto * _row_quadratic(X, cov) / noise ** 2
     spare = float(np.sum(recency * (1.0 - leverage)))
     range_noise = noise * (_t_widening(spare) if len(rows) >= 10 and spare >= 2 else 1.0)
     cov = np.linalg.inv(X.T @ (bar_say[:, None] * X) / range_noise ** 2 + np.diag(precision))
@@ -841,6 +861,8 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
         # and which column belongs to whom (column 0 is the erg weight)
         "coef": coef, "cov": cov, "at": built["at"], "split": split,
         "half_life": half_life, "recency": fade, "robust": bool(robust),
+        # each athlete's extra starting doubt from an erg estimated from another test (ergs.py)
+        "extra": extra,
         # the pieces as the error bars weigh them (robust weights and _robust_inflation included),
         # so a planner adding pieces on top (schedule_covariance's `already`, at range_noise)
         # starts from this very fit's covariance
@@ -849,7 +871,7 @@ def fit_learning(pieces, squad, tech_spread=TECH_SPREAD, stroke_spread=1.0, nois
 
 
 # ---- How sure are we that A is quicker than B? ---------------------------------------------
-def difference_sd(cov, at, split, a, b):
+def difference_sd(cov, at, split, a, b, extra=None):
     """The standard deviation, in seconds per 500 m for one rower, of "A's speed on the water
     minus B's", read from a covariance matrix.
 
@@ -861,17 +883,19 @@ def difference_sd(cov, at, split, a, b):
         var = d' cov d,   with d = +1 on A, -1 on B, and -(split_a - split_b) on the erg weight.
 
     Someone who isn't in the fit at all (no usable piece) has no column, so they are given the
-    spread the model assumes before any racing, TECH_SPREAD.
+    spread the model assumes before any racing, TECH_SPREAD (widened by `extra`, {name: s/500},
+    when their erg is an estimate from another test - see design).
     """
+    extra = extra or {}
     d = np.zeros(cov.shape[0])
     d[0] = -(split[a] - split[b])
-    extra = 0.0
+    unknown = 0.0
     for name, sign in ((a, 1.0), (b, -1.0)):
         if name in at:
             d[at[name]] += sign
         else:
-            extra += TECH_SPREAD ** 2
-    return math.sqrt(max(float(d @ cov @ d) + extra, 0.0))
+            unknown += TECH_SPREAD ** 2 + extra.get(name, 0.0) ** 2
+    return math.sqrt(max(float(d @ cov @ d) + unknown, 0.0))
 
 
 def gap_on_water(learned, split, a, b):
@@ -885,7 +909,7 @@ def gap_on_water(learned, split, a, b):
     at, coef = learned["at"], learned["coef"]
     mean = -coef[0] * gap_in_split
     mean += (coef[at[a]] if a in at else 0.0) - (coef[at[b]] if b in at else 0.0)
-    return float(mean), difference_sd(learned["cov"], at, split, a, b)
+    return float(mean), difference_sd(learned["cov"], at, split, a, b, learned.get("extra"))
 
 
 def chance_faster(learned, split, a, b):

@@ -29,7 +29,8 @@ os.chdir(ROOT)                      # the repo's own CSVs are read by name
 
 from model import fit_learning                                             # noqa: E402
 from recency import session_date                                           # noqa: E402
-from recording import (add_piece, crew_problems, default_rowed, load_plan,  # noqa: E402
+from recording import (add_piece, crew_problems, default_rowed, is_double_tap, load_plan,
+                       save_fingerprint,  # noqa: E402
                        margins_from_times, mark_void, multi_boat_plan, next_run,
                        piece_record, relabel, run_progress, session_label, unmark_void)
 from session_design import design_session                                  # noqa: E402
@@ -253,6 +254,21 @@ def test_moving_a_session_to_the_day_it_was_rowed():
     moved = relabel(pieces, "2026-12-19 S1", "2026-12-20 S1")
     assert sorted(moved["session"]) == ["2026-12-12 S1", "2026-12-20 S1", "2026-12-20 S1"]
     say("two runs moved to 2026-12-20; the other session left alone")
+
+
+def test_a_double_tap_on_save_is_caught_but_a_new_result_is_not():
+    """On a phone in a launch a tap can land twice. The same session, crews and margins again
+    within half a minute is a double tap; a different margin, a different crew, or the same
+    result after the window is a real save."""
+    crews = [["Athlete 01", "Athlete 02"], ["Athlete 03", "Athlete 04"]]
+    first = save_fingerprint("2026-01-10 S1", crews, {2: 1.24})
+    last = (first, 100.0)
+    assert is_double_tap(last, save_fingerprint("2026-01-10 S1", crews, {2: 1.2}), 105.0), \
+        "the same result rounded to a tenth, 5 s later, is a double tap"
+    assert not is_double_tap(last, save_fingerprint("2026-01-10 S1", crews, {2: 1.5}), 105.0)
+    assert not is_double_tap(last, save_fingerprint("2026-01-10 S1", crews[::-1], {2: 1.24}), 105.0)
+    assert not is_double_tap(last, first, 200.0), "after the window it is a new save"
+    assert not is_double_tap(None, first, 105.0), "nothing saved yet"
 
 
 # ---- Running them --------------------------------------------------------------------------

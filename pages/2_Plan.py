@@ -11,6 +11,7 @@ from recording import load_plan, make_plan, multi_boat_plan
 from session_design import check_entry, crew_order, design_session
 from storage import (load_half_life, load_json, load_margins, load_pieces, load_robust, load_squad,
                      require_password, save_json)
+from ergs import erg_splits
 
 require_password()
 
@@ -36,7 +37,7 @@ squad = load_squad()
 if squad.empty:
     st.info("No athletes yet. Add your squad on the Squad page first.")
     st.stop()
-split = dict(zip(squad["name"], squad["best_2k"].apply(to_seconds) / 4))
+split = erg_splits(squad)
 
 # ---- What we know so far -----------------------------------------------------
 # ability = how quick someone is on the water, in s/500 for one rower (bigger = faster).
