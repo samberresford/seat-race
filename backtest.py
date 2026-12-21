@@ -20,6 +20,7 @@ import pandas as pd
 
 from model import design, fit_learning, margin_rows, piece_rows, to_seconds
 from recency import session_date
+from ergs import erg_splits
 
 
 def backtest_half_life(pieces, squad, margins=None, half_life=28.0, min_training_sessions=2,
@@ -41,7 +42,7 @@ def backtest_half_life(pieces, squad, margins=None, half_life=28.0, min_training
     pieces that don't fit. The session being scored is always scored in full, wild pieces and all.
     """
     margins = margins if margins is not None else pd.DataFrame(columns=["session"])
-    split = dict(zip(squad["name"], squad["best_2k"].apply(to_seconds) / 4))
+    split = erg_splits(squad)
     pieces_in = pieces["session"].astype(str)
     margins_in = margins["session"].astype(str) if "session" in margins else pd.Series([], dtype=str)
 
