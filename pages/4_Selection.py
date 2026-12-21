@@ -7,6 +7,7 @@ from selection_report import pieces_needed_text, report_data, report_html
 from session_design import need_priorities, pieces_needed, rotation_roster
 from storage import (current_squad, demo, load_half_life, load_margins, load_pieces, load_robust,
                      load_squad, require_password, save_json, save_robust)
+from ergs import erg_splits
 
 require_password()
 
@@ -17,7 +18,7 @@ squad = load_squad()
 if squad.empty:
     st.info("No athletes yet. Add your squad on the Squad page first.")
     st.stop()
-split = dict(zip(squad["name"], squad["best_2k"].apply(to_seconds) / 4))
+split = erg_splits(squad)
 side_of = dict(zip(squad["name"], squad["side"]))
 
 # the learning model reads every piece; the direct-race check below still needs head-to-heads
