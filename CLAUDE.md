@@ -46,7 +46,8 @@ To look at real data locally: `SEAT_RACE_DATA=private/<folder> streamlit run app
 
 ## Run the tests before every commit
 
-`pytest tests -q`. All must pass; fix a failure before committing. A wrong score sends the
+`pytest tests -q`. All must pass; fix a failure before committing. `--skip-slow` is only for
+quick looks in between (CI ignores it). A wrong score sends the
 wrong person to the bank. Each test file also runs on its own as a script.
 
 ## Explain each change in plain English
