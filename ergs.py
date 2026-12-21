@@ -56,7 +56,10 @@ ERG_COLUMNS = ["best_2k", "best_5k", "best_30r20", "peak_power", "date_2k", "dat
 
 PAUL_PER_DOUBLING = 5.0                     # s/500 slower for each doubling of distance
 FIVE_K_TO_2K = PAUL_PER_DOUBLING * math.log2(5000 / 2000)   # 6.61 s/500
-THIRTY_R20_TO_2K = 15.0                     # s/500: Paul's law (~10) plus the rate cap (~5)
+# ASSUMPTION, NOT A MEASURED FACT: a 30r20 split is about 15 s/500 slower than the same athlete's
+# 2k split (Paul's law gives ~10, holding the rate at 20 adds a guessed ~5). Check it against
+# athletes who have done both tests, and change this number if their data disagrees.
+THIRTY_R20_TO_2K = 15.0                     # s/500
 # Doubt (one standard deviation, s/500) on a 2k split estimated each way.
 CONVERSIONS = {"2k": 0.0, "5k": 2.0, "30r20": 4.0}
 AGE_DRIFT = 0.3                             # s/500 of extra doubt per month older than the newest test
